@@ -9,6 +9,7 @@ describe('HeldLease', () => {
 	let leases: ReturnType<typeof mock<LeaseRepository>>;
 	let lease: HeldLease;
 	let onEnded: ReturnType<typeof vi.fn<() => void>>;
+	let onReady: ReturnType<typeof vi.fn<() => void>>;
 
 	const fence = {
 		leaseKind: 'test-kind',
@@ -20,6 +21,7 @@ describe('HeldLease', () => {
 	beforeEach(() => {
 		leases = mock<LeaseRepository>();
 		onEnded = vi.fn<() => void>();
+		onReady = vi.fn();
 		lease = new HeldLease({
 			kind: 'test-kind',
 			key: 'a',
@@ -29,6 +31,7 @@ describe('HeldLease', () => {
 			createdAtMs: 1000,
 			leases,
 			onEnded,
+			onReady,
 		});
 	});
 
@@ -54,6 +57,7 @@ describe('HeldLease', () => {
 		expect(leases.markReadyIfStillHeld).toHaveBeenCalledWith(expect.objectContaining(fence), {});
 		expect(lease.isReady).toBe(true);
 		expect(lease.signal.aborted).toBe(false);
+		expect(onReady).toHaveBeenCalledTimes(1);
 	});
 
 	it('aborts with lost and rejects when the lease cannot be marked ready', async () => {
@@ -67,6 +71,7 @@ describe('HeldLease', () => {
 		expect(lease.signal.aborted).toBe(true);
 		expect(lease.signal.reason).toBeInstanceOf(LeaseEndedError);
 		expect(lease.signal.reason).toMatchObject({ reason: 'lost' });
+		expect(onReady).not.toHaveBeenCalled();
 	});
 
 	it('rejects ready with the end reason once the lease is aborted', async () => {
@@ -93,6 +98,7 @@ describe('HeldLease', () => {
 
 		await expect(result).rejects.toMatchObject({ name: 'LeaseEndedError', reason: 'shutdown' });
 		expect(lease.isReady).toBe(false);
+		expect(onReady).not.toHaveBeenCalled();
 	});
 
 	it('aborts the signal with a lease ended error that carries the reason', () => {
