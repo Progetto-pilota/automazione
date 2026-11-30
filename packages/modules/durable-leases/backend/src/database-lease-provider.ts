@@ -8,7 +8,14 @@ import type {
 } from '@n8n/db';
 import { OperationalError, UnexpectedError } from '@n8n/errors';
 import { InvalidLeaseKindOptionsError } from '@n8n/leases';
-import type { Lease, LeaseKindOptions, LeaseProvider, LeaseSource, LeaseStatus } from '@n8n/leases';
+import type {
+	Lease,
+	LeaseKindOptions,
+	LeaseMetrics,
+	LeaseProvider,
+	LeaseSource,
+	LeaseStatus,
+} from '@n8n/leases';
 
 import type { LeaseTransaction } from './durable-lease.service';
 import { LeaseClaimer } from './lease-claimer';
@@ -27,6 +34,7 @@ export interface DatabaseLeaseProviderDeps {
 	bootId: string;
 	clock: SessionClock;
 	logger: Logger;
+	metrics: LeaseMetrics;
 }
 
 type Holder = (lease: Lease<LeaseTransaction>) => Promise<void>;
@@ -78,6 +86,7 @@ export class DatabaseLeaseProvider implements LeaseProvider<LeaseTransaction> {
 			sessions: this.deps.sessions,
 			clock: this.deps.clock,
 			logger: this.deps.logger,
+			metrics: this.deps.metrics,
 		});
 		const claimer = new LeaseClaimer({
 			kind,
@@ -91,6 +100,7 @@ export class DatabaseLeaseProvider implements LeaseProvider<LeaseTransaction> {
 			clock: this.deps.clock,
 			hold,
 			logger: this.deps.logger,
+			metrics: this.deps.metrics,
 		});
 		const source = this.sources.get(kind);
 		const sync =
