@@ -9,7 +9,7 @@ import type {
 } from '@n8n/db';
 import { OperationalError, UnexpectedError } from '@n8n/errors';
 import { InvalidLeaseKindOptionsError } from '@n8n/leases';
-import type { LeaseKindOptions, LeaseSource } from '@n8n/leases';
+import type { LeaseKindOptions, LeaseMetrics, LeaseSource } from '@n8n/leases';
 import { mock } from 'vitest-mock-extended';
 
 import { DatabaseLeaseProvider } from '../database-lease-provider';
@@ -68,6 +68,7 @@ describe('DatabaseLeaseProvider', () => {
 			bootId: 'boot-1',
 			clock,
 			logger: mock<Logger>(),
+			metrics: mock<LeaseMetrics>({ recording: false }),
 		});
 	});
 
