@@ -55,16 +55,60 @@ export const SETTINGS_STORE_DEFAULT_STATE: ISettingsState = {
 	saveManualExecutions: false,
 };
 
+/** The control that opens the menu. A Reka combobox uses its popup trigger. */
+export function getDropdownOpener(combobox: HTMLElement): HTMLElement {
+	return rekaPopupTrigger(combobox) ?? combobox;
+}
+
+/**
+ * Popup trigger of a Reka combobox.
+ * The search stays in that combobox, so a button beside it is not the opener.
+ * A clear button has no tabindex. A tag remove button also uses tabindex="-1"
+ * and sits deeper than the trigger. Other selects return null.
+ */
+function rekaPopupTrigger(combobox: HTMLElement): HTMLElement | null {
+	const marked = combobox.closest(
+		'[data-reka-combobox-root], .n8n-combobox, [class*="comboboxAnchor"]',
+	);
+	if (!(marked instanceof HTMLElement)) return null;
+	return directPopupTrigger(marked) ?? triggerUnderChild(marked);
+}
+
+function triggerUnderChild(root: HTMLElement): HTMLButtonElement | null {
+	for (const child of root.children) {
+		if (!(child instanceof HTMLElement)) continue;
+		const trigger = directPopupTrigger(child);
+		if (trigger) return trigger;
+	}
+	return null;
+}
+
+function directPopupTrigger(node: HTMLElement): HTMLButtonElement | null {
+	for (const child of node.children) {
+		if (child instanceof HTMLButtonElement && child.getAttribute('tabindex') === '-1') {
+			return child;
+		}
+	}
+	return null;
+}
+
 export const getDropdownItems = async (dropdownTriggerParent: HTMLElement) => {
 	// The Element Plus menu is portaled onto the body. A dialog sets pointer-events: none
 	// there, and user-event will not open the menu. Restore the body style after the click
 	// so the dialog keeps its modal lock. The menu keeps its own pointer-events so the
 	// returned items stay clickable. Remove both assignments when these controls use Reka.
-	const combobox = within(dropdownTriggerParent).getByRole('combobox');
+	const combobox =
+		dropdownTriggerParent.getAttribute('role') === 'combobox'
+			? dropdownTriggerParent
+			: within(dropdownTriggerParent).getByRole('combobox');
+	// A click on a Reka combobox input can choose the first option in jsdom.
+	// The clear button sits before the popup trigger, so open with that trigger.
+	// Other selects keep the input click.
+	const opener = getDropdownOpener(combobox);
 	const previousPointerEvents = document.body.style.pointerEvents;
 	document.body.style.pointerEvents = 'auto';
 	try {
-		await userEvent.click(combobox);
+		await userEvent.click(opener, { pointerEventsCheck: PointerEventsCheckLevel.Never });
 	} finally {
 		document.body.style.pointerEvents = previousPointerEvents;
 	}
@@ -72,7 +116,7 @@ export const getDropdownItems = async (dropdownTriggerParent: HTMLElement) => {
 	const contentId = combobox.getAttribute('aria-controls');
 	if (contentId?.includes('reka-')) {
 		const content = await waitFor(() => {
-			const node = document.getElementById(contentId);
+			const node = document.querySelector('[role="listbox"][data-state="open"]');
 			expect(node).toBeInTheDocument();
 			return node as HTMLElement;
 		});
