@@ -1,5 +1,6 @@
 import { createTestingPinia } from '@pinia/testing';
-import { fireEvent, waitFor } from '@testing-library/vue';
+import userEvent from '@testing-library/user-event';
+import { fireEvent, screen, waitFor } from '@testing-library/vue';
 import { setActivePinia } from 'pinia';
 
 import { createComponentRenderer } from '@/__tests__/render';
@@ -40,6 +41,22 @@ function inputFor(element: HTMLElement): HTMLInputElement {
 	const input = element.querySelector('input');
 	if (!input) throw new Error('Expected an input');
 	return input;
+}
+
+/** Opens a new select. A click on its input can choose the first option in jsdom. */
+function openMenu(element: HTMLElement) {
+	const combobox = element.matches('[role="combobox"]')
+		? element
+		: element.querySelector<HTMLElement>('[role="combobox"]');
+	if (combobox instanceof HTMLInputElement) {
+		const button = element.querySelector('button');
+		return userEvent.click(button ?? combobox);
+	}
+	return userEvent.click(combobox ?? element);
+}
+
+async function chooseOption(name: string) {
+	await userEvent.click(await screen.findByRole('option', { name }));
 }
 
 function setupStore(overrides: Record<string, unknown> = {}) {
@@ -96,10 +113,11 @@ describe('InstanceAiOnboardingWizard', () => {
 		});
 		const { findByRole, findByTestId } = renderWizard({ pinia });
 
-		const modelField = inputFor(await findByTestId('assistant-model-name'));
+		const modelField = await findByTestId('assistant-model-name');
+		const modelTrigger = modelField.querySelector('[role="combobox"]') ?? modelField;
 
-		expect(modelField).not.toHaveFocus();
-		expect(modelField).toHaveAttribute('aria-expanded', 'false');
+		expect(modelTrigger).not.toHaveFocus();
+		expect(modelTrigger).toHaveAttribute('aria-expanded', 'false');
 		// Focus still has to land inside the dialog so Tab and Escape work.
 		expect(document.activeElement).toBe(await findByRole('dialog'));
 	});
@@ -111,9 +129,7 @@ describe('InstanceAiOnboardingWizard', () => {
 		const { pinia } = setupStore();
 		const { findByTestId } = renderWizard({ pinia });
 
-		const modelField = inputFor(await findByTestId('assistant-model-name'));
-
-		expect(modelField).toBeDisabled();
+		expect(await findByTestId('assistant-model-name')).toHaveAttribute('data-disabled');
 	});
 
 	it('loads and merges the model catalog without changing the selected model', async () => {
@@ -121,7 +137,7 @@ describe('InstanceAiOnboardingWizard', () => {
 		const { findByTestId, findByText } = renderWizard({ pinia });
 
 		await waitFor(() => expect(store.loadModelCatalog).toHaveBeenCalledOnce());
-		await fireEvent.click(inputFor(await findByTestId('assistant-model-name')));
+		await openMenu(await findByTestId('assistant-model-name'));
 		expect(await findByText('claude-opus-5-5 · instanceAi.onboarding.recommended')).toBeVisible();
 
 		store.$patch({
@@ -151,12 +167,12 @@ describe('InstanceAiOnboardingWizard', () => {
 	it('keeps a user-selected model when catalog data arrives after a provider switch', async () => {
 		const { pinia, store } = setupStore();
 		vi.mocked(store.verifyModel).mockResolvedValue({ ok: true });
-		const { findByTestId, findByText } = renderWizard({ pinia });
+		const { findByTestId } = renderWizard({ pinia });
 
-		await fireEvent.click(inputFor(await findByTestId('assistant-model-provider')));
-		await fireEvent.click(await findByText('OpenAI'));
-		await fireEvent.click(inputFor(await findByTestId('assistant-model-name')));
-		await fireEvent.click(await findByText('gpt-6-astra'));
+		await openMenu(await findByTestId('assistant-model-provider'));
+		await chooseOption('OpenAI');
+		await openMenu(await findByTestId('assistant-model-name'));
+		await chooseOption('gpt-6-astra');
 
 		store.$patch({
 			modelCatalog: {
@@ -293,7 +309,7 @@ describe('InstanceAiOnboardingWizard', () => {
 		});
 		const { findByTestId, findByText } = renderWizard({ pinia });
 
-		await fireEvent.click(inputFor(await findByTestId('assistant-model-name')));
+		await openMenu(await findByTestId('assistant-model-name'));
 
 		expect(await findByText('Claude Dynamic')).toBeVisible();
 		expect(await findByText('GPT Dynamic')).toBeVisible();
@@ -304,11 +320,11 @@ describe('InstanceAiOnboardingWizard', () => {
 	it('supports a custom OpenAI-compatible model without an API key', async () => {
 		const { pinia, store } = setupStore();
 		vi.mocked(store.verifyModel).mockResolvedValue({ ok: true });
-		const { findByTestId, findByText, getByTestId } = renderWizard({ pinia });
+		const { findByTestId, getByTestId } = renderWizard({ pinia });
 
 		const providerSelect = await findByTestId('assistant-model-provider');
-		await fireEvent.click(inputFor(providerSelect));
-		await fireEvent.click(await findByText('instanceAi.onboarding.model.customProvider'));
+		await openMenu(providerSelect);
+		await chooseOption('instanceAi.onboarding.model.customProvider');
 		await fireEvent.update(
 			inputFor(getByTestId('assistant-model-base-url')),
 			' http://ollama:11434/v1 ',
@@ -399,14 +415,14 @@ describe('InstanceAiOnboardingWizard', () => {
 				{ id: 'existing-sandbox', name: 'Existing Sandbox', type: 'httpHeaderAuth' },
 			],
 		});
-		const { emitted, findByTestId, findByText, getByTestId } = renderWizard({
+		const { emitted, findByTestId, getByTestId } = renderWizard({
 			pinia,
 			props: { step: 'sandbox', editMode: true, surface: 'settings' },
 		});
 
 		const existingCredential = await findByTestId('n8n-agent-sandbox-existing-credential-select');
-		await fireEvent.click(inputFor(existingCredential));
-		await fireEvent.click(await findByText('Existing Daytona · Daytona'));
+		await openMenu(existingCredential);
+		await chooseOption('Existing Daytona · Daytona');
 		await fireEvent.click(getByTestId('n8n-agent-sandbox-dialog-save'));
 
 		await waitFor(() =>
@@ -417,6 +433,29 @@ describe('InstanceAiOnboardingWizard', () => {
 		expect(store.setField).toHaveBeenCalledWith('sandboxEnabled', true);
 		expect(store.refreshCredentials).toHaveBeenCalled();
 		await waitFor(() => expect(emitted().advance).toEqual([[]]), { timeout: 2500 });
+	});
+
+	it('leaves the existing-credential select empty for a read-only user with no assignment', async () => {
+		vi.mocked(hasPermission).mockImplementation(
+			(_types, options) => options?.rbac?.scope !== 'credential:manageInstance',
+		);
+		const { pinia, store } = setupStore();
+		store.$patch({
+			serviceCredentials: [
+				{ id: 'existing-daytona', name: 'Existing Daytona', type: 'daytonaApi' },
+				{ id: 'existing-sandbox', name: 'Existing Sandbox', type: 'httpHeaderAuth' },
+			],
+		});
+		const { findByTestId } = renderWizard({
+			pinia,
+			props: { step: 'sandbox', editMode: true, surface: 'settings' },
+		});
+
+		const existingCredential = await findByTestId('n8n-agent-sandbox-existing-credential-select');
+		expect(existingCredential).not.toHaveTextContent('editable');
+		expect(existingCredential).not.toHaveTextContent(
+			'instanceAi.onboarding.existingConnection.new',
+		);
 	});
 
 	it('confirms an environment-managed sandbox and enables it', async () => {
@@ -548,14 +587,14 @@ describe('InstanceAiOnboardingWizard', () => {
 				{ id: 'existing-searxng', name: 'Existing SearXNG', type: 'searXngApi' },
 			],
 		});
-		const { emitted, findByTestId, findByText, getByTestId } = renderWizard({
+		const { emitted, findByTestId, getByTestId } = renderWizard({
 			pinia,
 			props: { step: 'search', editMode: true, surface: 'settings' },
 		});
 
 		const existingCredential = await findByTestId('n8n-agent-search-existing-credential-select');
-		await fireEvent.click(inputFor(existingCredential));
-		await fireEvent.click(await findByText('Existing Brave · braveSearchApi'));
+		await openMenu(existingCredential);
+		await chooseOption('Existing Brave · braveSearchApi');
 		await fireEvent.click(getByTestId('n8n-agent-search-dialog-save'));
 
 		await waitFor(() =>
@@ -593,19 +632,18 @@ describe('InstanceAiOnboardingWizard', () => {
 		vi.mocked(credentialsStore.getCredentialData).mockResolvedValue({
 			data: { apiKey: 'saved-openai-key' },
 		} as never);
-		const { findAllByText, findByTestId, findByText, getByTestId } = renderWizard({ pinia });
+		const { findByTestId, getByTestId } = renderWizard({ pinia });
 
 		await waitFor(() =>
 			expect(inputFor(getByTestId('assistant-model-api-key')).value).toBe('saved-openai-key'),
 		);
 		const provider = await findByTestId('assistant-model-provider');
-		await fireEvent.click(inputFor(provider));
-		await fireEvent.click(await findByText('Anthropic'));
+		await openMenu(provider);
+		await chooseOption('Anthropic');
 		expect(inputFor(getByTestId('assistant-model-api-key')).value).toBe('');
 
-		await fireEvent.click(inputFor(provider));
-		const openAiOptions = await findAllByText('OpenAI');
-		await fireEvent.click(openAiOptions.at(-1)!);
+		await openMenu(provider);
+		await chooseOption('OpenAI');
 
 		await waitFor(() =>
 			expect(inputFor(getByTestId('assistant-model-api-key')).value).toBe('saved-openai-key'),
