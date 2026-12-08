@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import type { CredentialResult, Gym, GymManifest, GymOptions, Tenant } from '@n8n/ai-gym';
 import { Logger } from '@n8n/backend-common';
 import { LOWEST_SHUTDOWN_PRIORITY, OnShutdown } from '@n8n/decorators';
@@ -122,7 +124,7 @@ export class PackagedAiGym implements AgentSimulationGym {
 
 	async openTenant(id: string): Promise<AgentSimulationGymTenant> {
 		const { gym } = await this.load();
-		return new PackagedAiGymTenant(await gym.createTenant({ id }));
+		return new PackagedAiGymTenant(await gym.createTenant({ id: tenantLabel(id) }));
 	}
 
 	/** Runs after the test chats closed their tenants. The Gym then frees its native memory. */
@@ -184,6 +186,9 @@ class PackagedAiGymTenant implements AgentSimulationGymTenant {
 	): Promise<GymResponse | undefined> {
 		if (isServiceRequest(request.url)) return undefined;
 		const credential = await this.credential(vendor);
+		const signed = signedRequest(vendor, request, credential);
+		// The token goes into the URL for some vendors. The URL that the Gym gets is checked again.
+		if (signed.url !== request.url && isServiceRequest(signed.url)) return undefined;
 		// The Gym applies a request in one step that cannot stop. So a request that was stopped, or
 		// that timed out, must not start that step: it could change the tenant after n8n gave up.
 		if (options?.signal?.aborted) {
@@ -194,18 +199,28 @@ class PackagedAiGymTenant implements AgentSimulationGymTenant {
 			handler = this.tenant.requestHandler({ services: [vendor] });
 			this.handlers.set(vendor, handler);
 		}
-		const response = await handler({
-			method: request.method,
-			url: request.url,
-			headers: signedHeaders(request.headers, credential),
-			body: request.body,
-		});
-		return response && redirectsToServiceRoute(response, request.url) ? undefined : response;
+		let response: GymResponse | undefined;
+		try {
+			response = await handler({
+				method: request.method,
+				url: signed.url,
+				headers: signed.headers,
+				body: request.body,
+			});
+		} catch (error) {
+			throw withoutSecrets(error, signed.secrets);
+		}
+		return response && redirectsToServiceRoute(response, signed.url) ? undefined : response;
 	}
 
-	async signingSecret(vendor: string): Promise<string | undefined> {
-		const secret = (await this.credential(vendor)).signing_secret;
-		return typeof secret === 'string' && secret ? secret : undefined;
+	async mintedValues(vendor: string, names: readonly string[]): Promise<Record<string, string>> {
+		const credential = await this.credential(vendor);
+		const values: Record<string, string> = {};
+		for (const name of names) {
+			const value = credential[name];
+			if (typeof value === 'string' && value !== '') values[name] = value;
+		}
+		return values;
 	}
 
 	async close(): Promise<void> {
@@ -288,6 +303,27 @@ function redirectsToServiceRoute(response: GymResponse, requestUrl: string): boo
 	}
 }
 
+/** A host name label (RFC 1123), in lower case. */
+const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+const LABEL_HASH_LENGTH = 16;
+
+/**
+ * The Gym puts the tenant ID in the site of some vendors, for example `<tenant>.atlassian.net`
+ * for Jira. So the ID must be a host name label. An ID that is not one becomes its valid
+ * characters and a hash of the full ID, so two IDs never share a tenant.
+ */
+export function tenantLabel(id: string): string {
+	if (HOST_LABEL.test(id)) return id;
+	const hash = createHash('sha256').update(id).digest('hex').slice(0, LABEL_HASH_LENGTH);
+	const readable = id
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-')
+		.slice(0, 63 - LABEL_HASH_LENGTH - 1)
+		.replace(/^-+|-+$/g, '');
+	return readable ? `${readable}-${hash}` : hash;
+}
+
 function normalize(name: string): string {
 	return name.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -309,27 +345,228 @@ function indexVendors(manifest: GymManifest): VendorIndex {
 }
 
 /**
- * The request arrives without auth: n8n removes it before the world sees the request. The header
- * that the vendor reads gets the token that the tenant minted.
+ * The request arrives without auth: a test run gives the node no credential, and n8n removes
+ * auth before the world sees the request. The token that the tenant minted goes where the n8n
+ * node of the vendor sends its credential.
  */
-function signedHeaders(
-	headers: Record<string, string> | undefined,
+function signedRequest(
+	vendor: string,
+	request: GymRequest,
 	credential: CredentialResult,
-): Record<string, string> {
-	const token = [credential.token, credential.access_token, credential.accessToken].find(
-		(value): value is string => typeof value === 'string' && value !== '',
+): SignedRequest {
+	const scheme = AUTH_SCHEMES[vendor] ?? defaultScheme(credential);
+	const headers = { ...request.headers };
+	const unsigned: SignedRequest = { url: request.url, headers, secrets: [] };
+	if (!scheme) return unsigned;
+	switch (scheme.in) {
+		case 'headers': {
+			let signed = headers;
+			const secrets: string[] = [];
+			for (const [name, { prefix = '', field }] of Object.entries(scheme.headers)) {
+				const value = mintedString(credential, field);
+				if (!value) return unsigned;
+				signed = withHeader(signed, name, prefix + value);
+				secrets.push(value);
+			}
+			return { url: request.url, headers: signed, secrets };
+		}
+		case 'basic': {
+			const username = mintedString(credential, scheme.username);
+			const password = mintedString(credential, scheme.password);
+			// RFC 7617: a user ID with a colon cannot be told apart from the password.
+			if (!username || !password || username.includes(':')) return unsigned;
+			const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
+			return {
+				url: request.url,
+				headers: withHeader(headers, 'authorization', `Basic ${encoded}`),
+				secrets: [password, encoded],
+			};
+		}
+		case 'query': {
+			const params: Record<string, string> = {};
+			for (const [param, field] of Object.entries(scheme.params)) {
+				const value = mintedString(credential, field);
+				if (!value) return unsigned;
+				params[param] = value;
+			}
+			const secrets = Object.values(params).flatMap((value) => [value, encodeURIComponent(value)]);
+			return { url: withQueryParams(request.url, params), headers, secrets };
+		}
+		case 'botPath': {
+			const token = mintedString(credential, scheme.field);
+			if (!token || !BOT_TOKEN.test(token)) return unsigned;
+			const url = withBotToken(request.url, token);
+			return { url, headers, secrets: url === request.url ? [] : [token] };
+		}
+	}
+}
+
+interface SignedRequest {
+	url: string;
+	headers: Record<string, string>;
+	/** The minted values in the request, as written there. A message must not show them. */
+	secrets: string[];
+}
+
+/**
+ * The backend logs the message of a failed request. The Gym can put the request URL in that
+ * message, and the URL can hold a token.
+ */
+function withoutSecrets(error: unknown, secrets: readonly string[]): unknown {
+	const message = error instanceof Error ? error.message : String(error);
+	// The longest first, so a secret that holds another one goes as a whole.
+	const shown = secrets
+		.filter((secret) => secret !== '' && message.includes(secret))
+		.sort((a, b) => b.length - a.length);
+	if (shown.length === 0) return error;
+	const redacted = shown.reduce((text, secret) => text.split(secret).join('[REDACTED]'), message);
+	return new OperationalError(redacted);
+}
+
+type AuthScheme =
+	/** Header names in lower case. Each value is the prefix and a field of the minted credential. */
+	| { in: 'headers'; headers: Record<string, { prefix?: string; field: string }> }
+	| { in: 'basic'; username: string; password: string }
+	| { in: 'query'; params: Record<string, string> }
+	| { in: 'botPath'; field: string };
+
+const bearer = (field: string): AuthScheme => ({
+	in: 'headers',
+	headers: { authorization: { prefix: 'Bearer ', field } },
+});
+
+const header = (name: string, field: string, prefix = ''): AuthScheme => ({
+	in: 'headers',
+	headers: { [name]: { prefix, field } },
+});
+
+/**
+ * Vendors whose n8n credential does not send the token of the minted credential in the header
+ * that the minted credential names. Each scheme is the one that the default n8n credential of the
+ * vendor applies. The names on the right are fields of the minted credential.
+ */
+const AUTH_SCHEMES: Record<string, AuthScheme> = {
+	// Query parameters.
+	trello: { in: 'query', params: { key: 'apiKey', token: 'apiToken' } },
+	// Basic auth. A Jira Cloud API token goes with the email of its account.
+	jira: { in: 'basic', username: 'email', password: 'apiToken' },
+	// The Telegram node puts the bot token in the path: `/bot<token>/<method>`.
+	telegram: { in: 'botPath', field: 'token' },
+	// Headers without `Bearer`.
+	actionnetwork: header('osdi-api-token', 'apiKey'),
+	activecampaign: header('api-token', 'api_key'),
+	autopilot: header('autopilotapikey', 'apiKey'),
+	clickup: header('authorization', 'accessToken'),
+	clockify: header('x-api-key', 'apiKey'),
+	deepl: header('authorization', 'apiKey', 'DeepL-Auth-Key '),
+	dhl: header('dhl-api-key', 'apiKey'),
+	discord: header('authorization', 'botToken', 'Bot '),
+	dropcontact: header('x-access-token', 'apiKey'),
+	freshworks_crm: header('authorization', 'apiKey', 'Token token='),
+	getresponse: header('x-auth-token', 'apiKey', 'api-key '),
+	github: header('authorization', 'accessToken', 'token '),
+	gitlab: header('private-token', 'accessToken'),
+	invoiceninja: header('x-ninja-token', 'api_token'),
+	iterable: header('api_key', 'apiKey'),
+	linear: header('authorization', 'apiKey'),
+	mailchimp: header('authorization', 'api_key', 'apikey '),
+	metabase: header('x-metabase-session', 'session_token'),
+	okta: header('authorization', 'accessToken', 'SSWS '),
+	phantombuster: header('x-phantombuster-key', 'api_key'),
+	rocketchat: {
+		in: 'headers',
+		headers: { 'x-auth-token': { field: 'authKey' }, 'x-user-id': { field: 'userId' } },
+	},
+	sms77: header('x-api-key', 'apiKey'),
+	supabase: {
+		in: 'headers',
+		headers: {
+			apikey: { field: 'serviceRole' },
+			authorization: { prefix: 'Bearer ', field: 'serviceRole' },
+		},
+	},
+	// `Bearer`, with a token that the minted credential does not call `token`.
+	cloudflare: bearer('api_token'),
+	grafana: bearer('api_key'),
+	mailerlite: bearer('api_key'),
+	stripe: bearer('secretKey'),
+};
+
+/** The header that the minted credential names, `Authorization: Bearer` when it names none. */
+function defaultScheme(credential: CredentialResult): AuthScheme | undefined {
+	const field = ['token', 'access_token', 'accessToken'].find((name) =>
+		mintedString(credential, name),
 	);
-	if (!token) return { ...headers };
+	if (!field) return undefined;
 	const name =
 		typeof credential.header === 'string' && HEADER_NAME.test(credential.header)
 			? credential.header.toLowerCase()
 			: 'authorization';
 	const defaultPrefix = name === 'authorization' ? 'Bearer ' : '';
 	const prefix = typeof credential.prefix === 'string' ? credential.prefix : defaultPrefix;
+	return header(name, field, prefix);
+}
+
+function mintedString(credential: CredentialResult, name: string): string | undefined {
+	const value = credential[name];
+	return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+function withHeader(
+	headers: Record<string, string>,
+	name: string,
+	value: string,
+): Record<string, string> {
 	const signed: Record<string, string> = {};
-	for (const [key, value] of Object.entries(headers ?? {})) {
-		if (key.toLowerCase() !== name) signed[key] = value;
+	for (const [key, existing] of Object.entries(headers)) {
+		if (key.toLowerCase() !== name) signed[key] = existing;
 	}
-	signed[name] = `${prefix}${token}`;
+	signed[name] = value;
 	return signed;
+}
+
+/**
+ * Sets the parameters in the query. The other parameters, and the rest of the URL, stay as
+ * written: a parser would encode them again in its own way.
+ */
+function withQueryParams(url: string, params: Record<string, string>): string {
+	// A fragment never reaches a server.
+	const [base, search = ''] = url.replace(/#.*$/s, '').split(/\?(.*)/s);
+	const names = new Set(Object.keys(params));
+	const kept = search.split('&').filter((pair) => pair !== '' && !names.has(queryName(pair)));
+	const added = Object.entries(params).map(
+		([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`,
+	);
+	return `${base}?${[...kept, ...added].join('&')}`;
+}
+
+/** The name of a query parameter as a server reads it. */
+function queryName(pair: string): string {
+	const name = pair.split('=', 1)[0].replace(/\+/g, ' ');
+	try {
+		return decodeURIComponent(name);
+	} catch {
+		return name;
+	}
+}
+
+/** A Telegram bot token: the bot ID, a colon, and the secret. Nothing in it changes the path. */
+const BOT_TOKEN = /^[0-9]+:[A-Za-z0-9_-]+$/;
+
+/**
+ * The bot segment of a Telegram path, for a method (`/bot<token>/`) or for a file
+ * (`/file/bot<token>/`).
+ */
+const BOT_SEGMENT = /^(\/(?:file\/)?bot)[^/?#]*/;
+
+/**
+ * Puts the token in the bot segment of the path, as written. The Gym reads the token as written,
+ * so the colon in it stays as it is. A path without a bot segment does not change.
+ */
+function withBotToken(url: string, token: string): string {
+	const origin = /^[a-z][a-z0-9+.-]*:\/\/[^/\\?#]*/i.exec(url)?.[0];
+	if (origin === undefined) return url;
+	const rest = url.slice(origin.length);
+	if (!BOT_SEGMENT.test(rest)) return url;
+	return origin + rest.replace(BOT_SEGMENT, (_segment, prefix: string) => prefix + token);
 }

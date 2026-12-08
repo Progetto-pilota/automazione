@@ -3,7 +3,7 @@ import { LOWEST_SHUTDOWN_PRIORITY, ShutdownMetadata } from '@n8n/decorators';
 import { Container } from '@n8n/di';
 import { mock } from 'vitest-mock-extended';
 
-import { PackagedAiGym } from '../gym/packaged-ai-gym';
+import { PackagedAiGym, tenantLabel } from '../gym/packaged-ai-gym';
 
 const sdk = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('@n8n/ai-gym', () => ({ Gym: { create: sdk.create } }));
@@ -350,6 +350,263 @@ describe('PackagedAiGym', () => {
 				});
 				await expect(replyTo(304, {})).resolves.toMatchObject({ statusCode: 304 });
 			});
+		});
+	});
+
+	describe('the credential that the tenant minted', () => {
+		async function signed(vendor: string, credential: object, url: string, headers = {}) {
+			const { dispatch, tenant: sdkTenant } = fakeSdk();
+			sdkTenant.mintCredential.mockResolvedValue(credential as never);
+			const tenant = await packagedGym().openTenant('tenant-1');
+			const reply = await tenant.handle(vendor, { method: 'GET', url, headers });
+			const [sent] = (dispatch.mock.calls[0] ?? []) as unknown as [
+				{ url: string; headers: Record<string, string> }?,
+			];
+			return { reply, sent };
+		}
+
+		it('goes in the header that the credential names, as Bearer by default', async () => {
+			const slack = await signed('slack', { token: 'xoxb-1' }, 'https://slack.com/api/a', {
+				Authorization: 'Bearer <access-token>',
+				'content-type': 'application/json',
+			});
+			const named = await signed(
+				'apitemplateio',
+				{ token: 'atpl-1', header: 'X-API-KEY' },
+				'https://api.apitemplate.io/v1/list-templates',
+			);
+
+			expect(slack.sent?.headers).toEqual({
+				'content-type': 'application/json',
+				authorization: 'Bearer xoxb-1',
+			});
+			expect(named.sent?.headers).toEqual({ 'x-api-key': 'atpl-1' });
+		});
+
+		it('goes in the query for Trello, with the other parameters kept', async () => {
+			const { sent } = await signed(
+				'trello',
+				{ apiKey: 'key-1', apiToken: 'token-1', token: 'token-1' },
+				'https://api.trello.com/1/boards/b1?fields=name&key=%5BREDACTED%5D#top',
+			);
+
+			expect(sent?.url).toBe(
+				'https://api.trello.com/1/boards/b1?fields=name&key=key-1&token=token-1',
+			);
+			expect(sent?.headers).toEqual({});
+		});
+
+		it('keeps the other Trello query parameters as written', async () => {
+			const { sent } = await signed(
+				'trello',
+				{ apiKey: 'key 1', apiToken: 'token-1' },
+				'https://api.trello.com/1/search?query=a%20b&fields=name,desc&Key=x&k%65y=old',
+			);
+
+			expect(sent?.url).toBe(
+				'https://api.trello.com/1/search?query=a%20b&fields=name,desc&Key=x&key=key%201&token=token-1',
+			);
+		});
+
+		it('encodes the Jira basic auth as UTF-8', async () => {
+			const { sent } = await signed(
+				'jira',
+				{ email: 'zoë@acme.test', apiToken: 'jïra-1' },
+				'https://tenant-1.atlassian.net/rest/api/2/myself',
+				{ Authorization: 'Bearer <access-token>' },
+			);
+
+			const basic = Buffer.from('zoë@acme.test:jïra-1', 'utf8').toString('base64');
+			expect(sent?.headers).toEqual({ authorization: `Basic ${basic}` });
+		});
+
+		it('sends no Jira basic auth when the user ID has a colon', async () => {
+			const { sent } = await signed(
+				'jira',
+				{ email: 'a:b@acme.test', apiToken: 'jira-1' },
+				'https://tenant-1.atlassian.net/rest/api/2/myself',
+			);
+
+			expect(sent?.headers).toEqual({});
+		});
+
+		it('sends both headers that a scheme names, and replaces each one that the node sent', async () => {
+			const { sent } = await signed(
+				'supabase',
+				{ serviceRole: 'role-1' },
+				'https://tenant-1.supabase.co/rest/v1/',
+				{ APIKEY: 'placeholder', Authorization: 'Bearer placeholder', accept: 'application/json' },
+			);
+
+			expect(sent?.headers).toEqual({
+				accept: 'application/json',
+				apikey: 'role-1',
+				authorization: 'Bearer role-1',
+			});
+		});
+
+		it('sends neither header when the credential lacks one of the two', async () => {
+			const { sent } = await signed(
+				'rocketchat',
+				{ authKey: 'auth-1' },
+				'https://tenant-1.rocket.chat/api/v1/me',
+				{ accept: 'application/json' },
+			);
+
+			expect(sent?.headers).toEqual({ accept: 'application/json' });
+		});
+
+		it('does not show the Telegram token when the Gym fails on the request', async () => {
+			const { dispatch, tenant: sdkTenant } = fakeSdk();
+			sdkTenant.mintCredential.mockResolvedValue({ token: '100:AA-b_c' } as never);
+			dispatch.mockRejectedValue(
+				new Error('failed on https://api.telegram.org/bot100:AA-b_c/getMe'),
+			);
+			const tenant = await packagedGym().openTenant('tenant-1');
+
+			const failure = tenant.handle('telegram', {
+				method: 'GET',
+				url: 'https://api.telegram.org/bot%3Caccess-token%3E/getMe',
+			});
+
+			await expect(failure).rejects.toThrow(
+				'failed on https://api.telegram.org/bot[REDACTED]/getMe',
+			);
+			await expect(failure).rejects.not.toThrow('AA-b_c');
+		});
+
+		it('keeps an error of the Gym that shows no token', async () => {
+			const { dispatch, tenant: sdkTenant } = fakeSdk();
+			sdkTenant.mintCredential.mockResolvedValue({ token: '100:AA-b_c' } as never);
+			const error = new Error('engine crashed');
+			dispatch.mockRejectedValue(error);
+			const tenant = await packagedGym().openTenant('tenant-1');
+
+			await expect(
+				tenant.handle('telegram', { method: 'GET', url: 'https://api.telegram.org/botx/getMe' }),
+			).rejects.toBe(error);
+		});
+
+		it('goes in basic auth for Jira, with the email of the account', async () => {
+			const { sent } = await signed(
+				'jira',
+				{ email: 'admin@acme.test', apiToken: 'jira-1', token: 'jira-1' },
+				'https://tenant-1.atlassian.net/rest/api/2/myself',
+			);
+
+			const basic = Buffer.from('admin@acme.test:jira-1').toString('base64');
+			expect(sent?.headers).toEqual({ authorization: `Basic ${basic}` });
+		});
+
+		it.each([
+			['/bot%3Caccess-token%3E/getMe', '/bot100:AA-b_c/getMe'],
+			['/file/bot%3Caccess-token%3E/photos/a.jpg', '/file/bot100:AA-b_c/photos/a.jpg'],
+			['/botplaceholder/sendMessage?chat_id=1', '/bot100:AA-b_c/sendMessage?chat_id=1'],
+		])('goes in the Telegram path %j', async (path, expected) => {
+			const { sent } = await signed(
+				'telegram',
+				{ token: '100:AA-b_c' },
+				`https://api.telegram.org${path}`,
+			);
+
+			expect(sent?.url).toBe(`https://api.telegram.org${expected}`);
+			expect(sent?.headers).toEqual({});
+		});
+
+		it.each(['100:AA/../../_sim', '100:AA%2F_sim', '100:AA?x=1', 'no-bot-id'])(
+			'does not go in the Telegram path when it is not a bot token: %j',
+			async (token) => {
+				const url = 'https://api.telegram.org/bot%3Caccess-token%3E/getMe';
+				const { sent } = await signed('telegram', { token }, url);
+
+				expect(sent?.url).toBe(url);
+			},
+		);
+
+		it('leaves a Telegram path without a bot segment as it is', async () => {
+			const url = 'https://api.telegram.org/api/getMe';
+
+			const { sent } = await signed('telegram', { token: '100:AA' }, url);
+
+			expect(sent?.url).toBe(url);
+		});
+
+		it('goes in the header without Bearer for a Linear personal API key', async () => {
+			const { sent } = await signed(
+				'linear',
+				{ apiKey: 'lin_api_1', token: 'lin_api_1', access_token: 'lin_oauth_1' },
+				'https://api.linear.app/graphql',
+			);
+
+			expect(sent?.headers).toEqual({ authorization: 'lin_api_1' });
+		});
+
+		it('is the secret key, as Bearer, for Stripe', async () => {
+			const { sent } = await signed(
+				'stripe',
+				{ secretKey: 'sk_test_1', publishableKey: 'pk_test_1' },
+				'https://api.stripe.com/v1/customers',
+			);
+
+			expect(sent?.headers).toEqual({ authorization: 'Bearer sk_test_1' });
+		});
+
+		it('is not sent when the credential lacks a value that the scheme needs', async () => {
+			const { sent } = await signed(
+				'trello',
+				{ apiKey: 'key-1' },
+				'https://api.trello.com/1/boards/b1',
+			);
+
+			expect(sent?.url).toBe('https://api.trello.com/1/boards/b1');
+		});
+
+		it('gives the named values that the credential has', async () => {
+			const { tenant: sdkTenant } = fakeSdk();
+			sdkTenant.mintCredential.mockResolvedValue({
+				domain: 'https://tenant-1.atlassian.net',
+				email: '',
+				cloudId: 42,
+			} as never);
+			const tenant = await packagedGym().openTenant('tenant-1');
+
+			await expect(
+				tenant.mintedValues('jira', ['domain', 'email', 'cloudId', 'missing']),
+			).resolves.toEqual({ domain: 'https://tenant-1.atlassian.net' });
+		});
+	});
+
+	describe('the ID of a tenant', () => {
+		const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+		it('is the given ID when it is a host name label', async () => {
+			const { gym } = fakeSdk();
+			const id = `agent-test-chat-1-${'0'.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`;
+
+			await packagedGym().openTenant(id);
+
+			expect(gym.createTenant).toHaveBeenCalledWith({ id });
+		});
+
+		it.each([
+			`agent-test-Chat_Ä 1/2--${'f'.repeat(8)}-aaaa-4bbb-8ccc-${'d'.repeat(12)}-${'e'.repeat(8)}-1111-4222-8333-${'4'.repeat(12)}`,
+			'-Leading.and.trailing-',
+			'___',
+			'x'.repeat(64),
+		])('is a host name label for the ID %j', (id) => {
+			expect(tenantLabel(id)).toMatch(LABEL);
+		});
+
+		it('is different for IDs that differ only in characters a label cannot have', () => {
+			const labels = ['chat_1', 'chat.1', 'chat 1', 'Chat-1', 'CHAT-1'].map(tenantLabel);
+
+			expect(new Set(labels).size).toBe(labels.length);
+		});
+
+		it('is different for long IDs that differ only at the end', () => {
+			const prefix = `agent-test-${'a'.repeat(80)}`;
+
+			expect(tenantLabel(`${prefix}-1`)).not.toBe(tenantLabel(`${prefix}-2`));
 		});
 	});
 
