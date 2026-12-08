@@ -611,11 +611,10 @@ describe('a test chat on the packaged AI Gym', () => {
 			});
 		});
 
-		// Temporary: test chats do not serve vendor MCP servers yet. Change this test when they do.
-		it('does not serve /mcp on a vendor host that has an MCP server of its own, for now', async () => {
+		it('serves /mcp on the host of the MCP server of a vendor, from the tenant', async () => {
 			const calledTenants = await watchGymCalls();
-			const tenant = await openTenant(`service-${++toolCalls}`);
-			await expect(gym.vendorForHost('mcp.linear.app')).resolves.toBe('linear');
+			const tenantId = `service-${++toolCalls}`;
+			const tenant = await openTenant(tenantId);
 
 			const reply = await tenant.handle('linear', {
 				method: 'POST',
@@ -624,8 +623,12 @@ describe('a test chat on the packaged AI Gym', () => {
 				body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
 			});
 
-			expect(reply).toBeUndefined();
-			expect(calledTenants()).toEqual([]);
+			expect(reply).toMatchObject({
+				statusCode: 200,
+				body: { result: { tools: expect.any(Array) } },
+			});
+			expect(JSON.stringify(reply?.body)).not.toContain('delete_tenant');
+			expect(calledTenants()).toEqual([tenantId]);
 		});
 	});
 
