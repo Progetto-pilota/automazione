@@ -40,6 +40,7 @@ import type { PrometheusSystemTaskMetricsService } from '../system-task-metrics.
 import type { PrometheusTokenExchangeMetricsService } from '../token-exchange-metrics.service';
 import type { PrometheusVersionMetricsService } from '../version-metrics.service';
 import type { PrometheusWebhookAndFormMetricsService } from '../webhook-and-form-metrics.service';
+import type { PrometheusWorkflowEngineMetricsService } from '../workflow-engine-metrics.service';
 import type { PrometheusWorkflowExecutionDurationMetricsService } from '../workflow-execution-duration-metrics.service';
 import type { PrometheusWorkflowInfoMetricsService } from '../workflow-info-metrics.service';
 import type { PrometheusWorkflowPublicationMetricsService } from '../workflow-publication-metrics.service';
@@ -59,6 +60,7 @@ describe('database pool metrics exposition', () => {
 		queue: mock<PrometheusQueueMetricsService>({ enabled: false }),
 		route: mock<PrometheusRouteMetricsService>({ enabled: false }),
 		instanceRole: mock<PrometheusInstanceRoleMetricsService>({ enabled: false }),
+		workflowEngine: mock<PrometheusWorkflowEngineMetricsService>({ enabled: false }),
 		workflowExecutionDuration: mock<PrometheusWorkflowExecutionDurationMetricsService>({
 			enabled: false,
 		}),
@@ -138,6 +140,7 @@ describe('database pool metrics exposition', () => {
 			disabledCollectors.route,
 			disabledCollectors.instanceRole,
 			activeWorkflowMetrics,
+			disabledCollectors.workflowEngine,
 			disabledCollectors.workflowExecutionDuration,
 			disabledCollectors.workflowStatistics,
 			disabledCollectors.executionData,

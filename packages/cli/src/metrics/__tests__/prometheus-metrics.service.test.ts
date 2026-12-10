@@ -34,6 +34,7 @@ import type { PrometheusSystemTaskMetricsService } from '../prometheus/system-ta
 import type { PrometheusTokenExchangeMetricsService } from '../prometheus/token-exchange-metrics.service';
 import type { PrometheusVersionMetricsService } from '../prometheus/version-metrics.service';
 import type { PrometheusWebhookAndFormMetricsService } from '../prometheus/webhook-and-form-metrics.service';
+import type { PrometheusWorkflowEngineMetricsService } from '../prometheus/workflow-engine-metrics.service';
 import type { PrometheusWorkflowExecutionDurationMetricsService } from '../prometheus/workflow-execution-duration-metrics.service';
 import type { PrometheusWorkflowInfoMetricsService } from '../prometheus/workflow-info-metrics.service';
 import type { PrometheusWorkflowPublicationMetricsService } from '../prometheus/workflow-publication-metrics.service';
@@ -51,6 +52,7 @@ describe('PrometheusMetricsService', () => {
 	let route: Mocked<PrometheusRouteMetricsService>;
 	let roleInstance: Mocked<PrometheusInstanceRoleMetricsService>;
 	let activeWorkflow: Mocked<PrometheusActiveWorkflowMetricsService>;
+	let workflowEngine: Mocked<PrometheusWorkflowEngineMetricsService>;
 	let workflowExecutionDuration: Mocked<PrometheusWorkflowExecutionDurationMetricsService>;
 	let workflowStatistics: Mocked<PrometheusWorkflowStatisticsMetricsService>;
 	let executionData: Mocked<PrometheusExecutionDataMetricsService>;
@@ -88,6 +90,7 @@ describe('PrometheusMetricsService', () => {
 			route,
 			roleInstance,
 			activeWorkflow,
+			workflowEngine,
 			workflowExecutionDuration,
 			workflowStatistics,
 			executionData,
@@ -130,6 +133,7 @@ describe('PrometheusMetricsService', () => {
 		route = mock<PrometheusRouteMetricsService>({ enabled: true });
 		roleInstance = mock<PrometheusInstanceRoleMetricsService>({ enabled: true });
 		activeWorkflow = mock<PrometheusActiveWorkflowMetricsService>({ enabled: true });
+		workflowEngine = mock<PrometheusWorkflowEngineMetricsService>({ enabled: true });
 		workflowExecutionDuration = mock<PrometheusWorkflowExecutionDurationMetricsService>({
 			enabled: true,
 		});
@@ -174,6 +178,7 @@ describe('PrometheusMetricsService', () => {
 			expect(route.init).toHaveBeenCalledWith(app);
 			expect(roleInstance.init).toHaveBeenCalledWith(app);
 			expect(activeWorkflow.init).toHaveBeenCalledWith(app);
+			expect(workflowEngine.init).toHaveBeenCalledWith(app);
 			expect(workflowExecutionDuration.init).toHaveBeenCalledWith(app);
 			expect(workflowStatistics.init).toHaveBeenCalledWith(app);
 			expect(executionData.init).toHaveBeenCalledWith(app);
