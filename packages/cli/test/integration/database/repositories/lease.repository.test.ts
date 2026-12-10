@@ -581,37 +581,35 @@ describe('LeaseRepository', () => {
 			await insertLease('a', { leaseSessionId: ownSessionId, fencingToken: 7, ...overrides });
 		};
 
+		const checkInTransaction = async (holderFence: LeaseHolderFence) =>
+			await Container.get(TransactionRunner).run(
+				{},
+				async (ctx) => await repository.lockAndCheckStillHeld(holderFence, ctx),
+			);
+
 		it('reports true for the holder at its token while its session is live', async () => {
 			await heldRow();
 
-			await expect(repository.lockAndCheckStillHeld(fence('a', ownSessionId, 7), {})).resolves.toBe(
-				true,
-			);
+			await expect(checkInTransaction(fence('a', ownSessionId, 7))).resolves.toBe(true);
 		});
 
 		it('reports false for another fencing token', async () => {
 			await heldRow();
 
-			await expect(repository.lockAndCheckStillHeld(fence('a', ownSessionId, 8), {})).resolves.toBe(
-				false,
-			);
+			await expect(checkInTransaction(fence('a', ownSessionId, 8))).resolves.toBe(false);
 		});
 
 		it('reports false for a revoked row', async () => {
 			await heldRow({ revokedAt: new Date(Date.now() - 1000) });
 
-			await expect(repository.lockAndCheckStillHeld(fence('a', ownSessionId, 7), {})).resolves.toBe(
-				false,
-			);
+			await expect(checkInTransaction(fence('a', ownSessionId, 7))).resolves.toBe(false);
 		});
 
 		it('reports false when the session has expired', async () => {
 			const expired = await insertSession(-1000);
 			await heldRow({ leaseSessionId: expired });
 
-			await expect(repository.lockAndCheckStillHeld(fence('a', expired, 7), {})).resolves.toBe(
-				false,
-			);
+			await expect(checkInTransaction(fence('a', expired, 7))).resolves.toBe(false);
 		});
 
 		it.runIf(process.env.DB_TYPE === 'postgresdb')(
@@ -639,6 +637,30 @@ describe('LeaseRepository', () => {
 				expect(held).toBe(true);
 				expect(takenDuringFence).toEqual([]);
 				expect(takenAfterFence).toEqual(['a']);
+			},
+		);
+
+		it.runIf(process.env.DB_TYPE === 'postgresdb')(
+			'leaves the row claimable while the transaction stays open after a failed check',
+			async () => {
+				const expired = await insertSession(-1000);
+				await heldRow({ leaseSessionId: expired });
+				let finishFenced!: () => void;
+				const fencedMayFinish = new Promise<void>((resolve) => (finishFenced = resolve));
+				let fenceChecked!: (held: boolean) => void;
+				const fenceHasChecked = new Promise<boolean>((resolve) => (fenceChecked = resolve));
+
+				const fenced = secondaryRunner.run({}, async (ctx) => {
+					fenceChecked(await repository.lockAndCheckStillHeld(fence('a', expired, 7), ctx));
+					await fencedMayFinish;
+				});
+				const held = await fenceHasChecked;
+				const takenDuringFence = await claimableKeys();
+				finishFenced();
+				await fenced;
+
+				expect(held).toBe(false);
+				expect(takenDuringFence).toEqual(['a']);
 			},
 		);
 
@@ -704,6 +726,14 @@ describe('LeaseRepository', () => {
 			},
 			10_000,
 		);
+	});
+
+	describe('limitFencedTransaction', () => {
+		it.each([0, -1, 1.5, Number.NaN])('rejects a timeout of %s', async (timeoutMs) => {
+			await expect(
+				repository.limitFencedTransaction({ transactionTimeoutMs: timeoutMs }, {}),
+			).rejects.toThrow('transactionTimeoutMs must be a positive safe integer');
+		});
 	});
 
 	describe('readPostgresServerVersion', () => {

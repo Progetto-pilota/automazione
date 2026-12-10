@@ -269,17 +269,22 @@ export class LeaseRepository {
 				.getRawOne();
 			return row !== undefined;
 		}
+		// Rolling back to the savepoint releases the row lock when the fence does not hold.
+		await manager.query('SAVEPOINT lease_fence');
 		// FOR KEY SHARE makes a claim's FOR UPDATE SKIP LOCKED skip the row, while the holder's own non-key updates do not wait.
 		const locked = await query.setLock('for_key_share').getRawOne();
-		if (locked === undefined) return false;
 		// A separate statement, so the clock is read after any lock wait.
-		const alive = await manager
-			.createQueryBuilder(LeaseSession, 's')
-			.select('1', 'found')
-			.where('s.id = :sessionId', { sessionId: fence.leaseSessionId })
-			.andWhere(`s.expiresAt > ${dbClockNowLiteral(this.isPostgres)}`)
-			.getRawOne();
-		return alive !== undefined;
+		const alive =
+			locked !== undefined &&
+			(await manager
+				.createQueryBuilder(LeaseSession, 's')
+				.select('1', 'found')
+				.where('s.id = :sessionId', { sessionId: fence.leaseSessionId })
+				.andWhere(`s.expiresAt > ${dbClockNowLiteral(this.isPostgres)}`)
+				.getRawOne()) !== undefined;
+		if (!alive) await manager.query('ROLLBACK TO SAVEPOINT lease_fence');
+		await manager.query('RELEASE SAVEPOINT lease_fence');
+		return alive;
 	}
 
 	/** Sets transaction-local timeouts that bound the current transaction. */
@@ -287,14 +292,20 @@ export class LeaseRepository {
 		limits: FencedTransactionLimits,
 		ctx: OperationContext,
 	): Promise<void> {
+		for (const [name, value] of Object.entries(limits)) {
+			// A timeout of 0 turns the Postgres timeout off.
+			if (!Number.isSafeInteger(value) || value <= 0) {
+				throw new UnexpectedError(`${name} must be a positive safe integer`);
+			}
+		}
 		const manager = this.table.managerFor(ctx);
 		if ('transactionTimeoutMs' in limits) {
-			await manager.query(`SET LOCAL transaction_timeout = ${Number(limits.transactionTimeoutMs)}`);
+			await manager.query(`SET LOCAL transaction_timeout = ${limits.transactionTimeoutMs}`);
 			return;
 		}
-		await manager.query(`SET LOCAL statement_timeout = ${Number(limits.statementTimeoutMs)}`);
+		await manager.query(`SET LOCAL statement_timeout = ${limits.statementTimeoutMs}`);
 		await manager.query(
-			`SET LOCAL idle_in_transaction_session_timeout = ${Number(limits.idleInTransactionTimeoutMs)}`,
+			`SET LOCAL idle_in_transaction_session_timeout = ${limits.idleInTransactionTimeoutMs}`,
 		);
 	}
 

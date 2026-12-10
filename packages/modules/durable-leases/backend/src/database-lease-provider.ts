@@ -55,17 +55,12 @@ export class DatabaseLeaseProvider implements LeaseProvider<LeaseTransaction> {
 
 	private stopping: Promise<void> | undefined;
 
-	private serverVersion: Promise<number | undefined> | undefined;
+	private postgresVersionNumRead: Promise<number | undefined> | undefined;
 
 	constructor(private readonly deps: DatabaseLeaseProviderDeps) {}
 
 	async registerHolder(kind: string, options: LeaseKindOptions, hold: Holder): Promise<void> {
-		if (this.stopped) {
-			this.deps.logger.debug('Skipped lease kind registration: the lease provider has stopped', {
-				kind,
-			});
-			return;
-		}
+		if (this.skipIfStopped(kind)) return;
 		const { config } = this.deps;
 		const leaseSeconds = options.leaseSeconds ?? config.leaseSeconds;
 		try {
@@ -77,15 +72,10 @@ export class DatabaseLeaseProvider implements LeaseProvider<LeaseTransaction> {
 			throw new InvalidLeaseKindOptionsError(kind, 'leaseSeconds', leaseSeconds, { cause: error });
 		}
 
-		const serverVersion = await this.readServerVersion();
+		const postgresVersionNum = await this.readPostgresVersionNum();
 		// Stop can run while the version read is pending.
-		if (this.stopped) {
-			this.deps.logger.debug('Skipped lease kind registration: the lease provider has stopped', {
-				kind,
-			});
-			return;
-		}
-		const fenceBound = chooseFenceBound(serverVersion, {
+		if (this.skipIfStopped(kind)) return;
+		const fenceBound = chooseFenceBound(postgresVersionNum, {
 			leaseSeconds,
 			marginSeconds: config.marginSeconds,
 		});
@@ -151,12 +141,20 @@ export class DatabaseLeaseProvider implements LeaseProvider<LeaseTransaction> {
 		}
 	}
 
-	private async readServerVersion(): Promise<number | undefined> {
-		this.serverVersion ??= this.deps.leases.readPostgresServerVersion({});
+	private skipIfStopped(kind: string): boolean {
+		if (!this.stopped) return false;
+		this.deps.logger.debug('Skipped lease kind registration: the lease provider has stopped', {
+			kind,
+		});
+		return true;
+	}
+
+	private async readPostgresVersionNum(): Promise<number | undefined> {
+		this.postgresVersionNumRead ??= this.deps.leases.readPostgresServerVersion({});
 		try {
-			return await this.serverVersion;
+			return await this.postgresVersionNumRead;
 		} catch (error) {
-			this.serverVersion = undefined;
+			this.postgresVersionNumRead = undefined;
 			throw error;
 		}
 	}
