@@ -97,6 +97,7 @@ import {
 } from './browser/cloud-browser-saved-login-policy';
 import { withModelName } from './model-config-name';
 import { InstanceAiThreadRepository } from './repositories/instance-ai-thread.repository';
+import { getNoEgressNamePrefixError } from './sandbox';
 import {
 	N8N_SANDBOX_SERVICE_URL_REQUIRED_MESSAGE,
 	normalizeSandboxProvider,
@@ -124,6 +125,7 @@ const MODEL_PROVIDER_API_KEY_ENV: ReadonlyMap<string, string> = new Map([
  */
 const ENV_BACKED_ADMIN_SWITCHES = [
 	'sandboxEnabled',
+	'sandboxEgressEnabled',
 	'browserUseEnabled',
 	'cloudBrowserEnabled',
 ] as const;
@@ -132,6 +134,7 @@ type EnvBackedAdminSwitch = (typeof ENV_BACKED_ADMIN_SWITCHES)[number];
 
 const ADMIN_SWITCH_ENV_VARS: Record<EnvBackedAdminSwitch, string> = {
 	sandboxEnabled: 'N8N_INSTANCE_AI_SANDBOX_ENABLED',
+	sandboxEgressEnabled: 'N8N_INSTANCE_AI_SANDBOX_EGRESS_ENABLED',
 	browserUseEnabled: 'N8N_INSTANCE_AI_BROWSER_USE_ENABLED',
 	cloudBrowserEnabled: 'N8N_INSTANCE_AI_CLOUD_BROWSER_ENABLED',
 };
@@ -343,6 +346,7 @@ interface PersistedAdminSettings {
 	permissions?: Partial<InstanceAiPermissions>;
 	mcpAccessEnabled?: boolean;
 	sandboxEnabled?: boolean;
+	sandboxEgressEnabled?: boolean;
 	sandboxProvider?: string;
 	modelName?: string | null;
 	modelApiFormat?: InstanceAiModelApiFormat;
@@ -490,6 +494,12 @@ export class InstanceAiSettingsService {
 		if (sandboxStatus.unavailableReason) {
 			logger.warn(`Sandbox unavailable: ${sandboxStatus.unavailableReason}`);
 		}
+		// Only Daytona puts the prefix in the sandbox name.
+		const namePrefixError =
+			c.sandboxEgressEnabled || normalizeSandboxProvider(c.sandboxProvider) !== 'daytona'
+				? null
+				: getNoEgressNamePrefixError(c.sandboxNamePrefix);
+		if (namePrefixError) logger.error(namePrefixError);
 		// Validate the trusted domains at startup, so a typo shows before the first run.
 		this.getTrustedDomains();
 		try {
@@ -592,6 +602,7 @@ export class InstanceAiSettingsService {
 			permissions: { ...this.permissions },
 			mcpAccessEnabled: this.mcpAccessEnabled,
 			sandboxEnabled: c.sandboxEnabled,
+			sandboxEgressEnabled: c.sandboxEgressEnabled,
 			sandboxProvider,
 			daytonaCredentialId:
 				isManaged || (directEnvironmentConfig && sandboxEnvConfigured)
@@ -648,6 +659,7 @@ export class InstanceAiSettingsService {
 				},
 				enabled: this.isEnvManagedSetting('enabled'),
 				sandboxEnabled: this.isEnvManagedSetting('sandboxEnabled'),
+				sandboxEgressEnabled: this.isEnvManagedSetting('sandboxEgressEnabled'),
 				browserUseEnabled: this.isEnvManagedSetting('browserUseEnabled'),
 				cloudBrowserEnabled: this.isEnvManagedSetting('cloudBrowserEnabled'),
 			},
@@ -1923,6 +1935,21 @@ export class InstanceAiSettingsService {
 			update.daytonaCredentialId !== undefined ||
 			update.n8nSandboxCredentialId !== undefined ||
 			update.sandboxConnection !== undefined;
+
+		// Check the egress setting and provider that apply after the save: the request has
+		// only the changed fields. Only Daytona puts the prefix in the sandbox name.
+		if (
+			(touchesSandboxSettings || update.sandboxEgressEnabled !== undefined) &&
+			update.sandboxEnabled !== false &&
+			!(update.sandboxEgressEnabled ?? this.config.sandboxEgressEnabled) &&
+			normalizeSandboxProvider(
+				sandboxProviderOverride ?? update.sandboxProvider ?? this.config.sandboxProvider,
+			) === 'daytona'
+		) {
+			const namePrefixError = getNoEgressNamePrefixError(this.config.sandboxNamePrefix);
+			if (namePrefixError) throw new UnprocessableRequestError(namePrefixError);
+		}
+
 		if (!touchesSandboxSettings) return;
 
 		const sandboxProvider = normalizeSandboxProvider(
@@ -2317,6 +2344,7 @@ export class InstanceAiSettingsService {
 			permissions: this.permissions,
 			mcpAccessEnabled: this.mcpAccessEnabled,
 			sandboxEnabled: c.sandboxEnabled,
+			sandboxEgressEnabled: c.sandboxEgressEnabled,
 			...(this.sandboxProviderOverride ? { sandboxProvider: this.sandboxProviderOverride } : {}),
 			modelName: this.adminModelName,
 			searchDisabled: this.searchDisabled,
