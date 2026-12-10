@@ -33,6 +33,12 @@ export type ApplyDependencyFacts = {
 	 * scope. The import tells only a user who can read all credentials that they exist.
 	 */
 	unusableCredentials: ReadonlyMap<string, CredentialUsageScope>;
+	/**
+	 * The names on this instance of the credentials that the plan did not resolve and that the user
+	 * can read. A workflow file holds no credential name, so a credential without a file on the
+	 * branch takes this name.
+	 */
+	credentialNames: ReadonlyMap<string, string>;
 	/** The workflows that the Apply imports. The branch gives their state after the Apply. */
 	appliedWorkflowIds: ReadonlySet<string>;
 	/** The referenced workflows that the Apply deletes. A reference to one does not resolve after it. */

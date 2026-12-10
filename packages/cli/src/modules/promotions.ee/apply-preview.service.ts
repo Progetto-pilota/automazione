@@ -7,14 +7,9 @@ import type {
 import { ProjectRepository, SharedWorkflowRepository, type User } from '@n8n/db';
 import { Service } from '@n8n/di';
 
-import { BadRequestError } from '@n8n/errors';
-
 import type { PackageImportPlan } from '@/modules/n8n-packages/engine/project-package-importer';
 import { VariableRequirementsExtractor } from '@/modules/n8n-packages/entities/variable/variable-requirements.extractor';
-import {
-	PackageDirectoryInventoryReader,
-	type PackageDirectoryInventory,
-} from '@/modules/n8n-packages/io/directory/package-directory-inventory-reader';
+import type { PackageDirectoryInventory } from '@/modules/n8n-packages/io/directory/package-directory-inventory-reader';
 import { gitBlobSha } from '@/modules/n8n-packages/io/hashing-package-writer';
 import { N8nPackagesService } from '@/modules/n8n-packages/n8n-packages.service';
 import { userHasScopes } from '@/permissions.ee/check-access';
@@ -51,7 +46,7 @@ import {
 	type CrossProjectMove,
 	type CrossProjectMoves,
 } from './cross-project-moves';
-import { GitCommitPackageReader } from './git-commit-package-reader';
+import { DerivedPackageReader, type CommitPackageFiles } from './derived-package';
 import { LocalPackageEntities } from './local-package-entities.service';
 import { PromotionCredentialSelectionService } from './promotion-credential-selection.service';
 import { exportInstancePackage, type InstancePackage } from './instance-package';
@@ -185,7 +180,7 @@ export function withoutMovesBetweenProjectsWithOwnEnvironment(
 export class ApplyPreviewService {
 	constructor(
 		private readonly packagesService: N8nPackagesService,
-		private readonly inventoryReader: PackageDirectoryInventoryReader,
+		private readonly derivedPackageReader: DerivedPackageReader,
 		private readonly variableExtractor: VariableRequirementsExtractor,
 		private readonly sharedWorkflowRepository: SharedWorkflowRepository,
 		private readonly projectRepository: ProjectRepository,
@@ -207,10 +202,10 @@ export class ApplyPreviewService {
 	}: {
 		user: User;
 		projectId: string;
-		files: ReadonlyMap<string, Buffer>;
+		files: CommitPackageFiles;
 		instance: InstancePackage;
 	}): Promise<ApplyPreview> {
-		const { reader, inventory } = await this.readPackage(files);
+		const { reader, inventory, manifest } = await this.derivedPackageReader.readCommit(files);
 		const moves = await this.findCrossProjectMoves(inventory, projectId);
 		const unreadable = await this.credentialSelection.findUnreadableOwnedIds(user, projectId);
 		const selection = classifyProjectWorkflows(
@@ -240,8 +235,8 @@ export class ApplyPreviewService {
 			operation: { direction: 'apply', planned: plan && plannedChanges(plan) },
 			projectIds: [projectId],
 			instance,
-			files,
-			manifest: plan?.manifest ?? (await reader.readManifest()),
+			files: files.files,
+			manifest: plan?.manifest ?? manifest,
 			visibleCredentialIds: new Set(selection.selectedCredentialIds),
 		});
 		return await this.finish(
@@ -263,10 +258,10 @@ export class ApplyPreviewService {
 		projectIdsWithOwnEnvironment,
 	}: {
 		user: User;
-		files: ReadonlyMap<string, Buffer>;
+		files: CommitPackageFiles;
 		projectIdsWithOwnEnvironment: ReadonlySet<string>;
 	}): Promise<ApplyPreview> {
-		const { reader, inventory } = await this.readPackage(files);
+		const { reader, inventory } = await this.derivedPackageReader.readCommit(files);
 		const teamProjectIds = await this.coveredTeamProjectIds(projectIdsWithOwnEnvironment);
 		const [allMoves, deletedProjects, instance] = await Promise.all([
 			this.findCrossProjectMoves(inventory),
@@ -309,7 +304,7 @@ export class ApplyPreviewService {
 				]),
 			],
 			instance,
-			files,
+			files: files.files,
 			manifest: plan.manifest,
 		});
 		// What a deleted project owns but no listed workflow uses is not in the comparison.
@@ -352,16 +347,6 @@ export class ApplyPreviewService {
 				code: 'project-deletion',
 				project: { id, name },
 			}));
-	}
-
-	private async readPackage(files: ReadonlyMap<string, Buffer>) {
-		if (files.size === 0) {
-			throw new BadRequestError(
-				'The remote branch has no exported package to import. Promote to it first.',
-			);
-		}
-		const reader = new GitCommitPackageReader(files);
-		return { reader, inventory: await this.inventoryReader.read(reader) };
 	}
 
 	/**

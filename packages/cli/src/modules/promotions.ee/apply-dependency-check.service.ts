@@ -1,5 +1,11 @@
+import { CredentialsFinderService } from '@n8n/backend-services';
 import { GlobalConfig } from '@n8n/config';
-import { SharedWorkflowRepository, WorkflowRepository, type User } from '@n8n/db';
+import {
+	CredentialsRepository,
+	SharedWorkflowRepository,
+	WorkflowRepository,
+	type User,
+} from '@n8n/db';
 import { Service } from '@n8n/di';
 import { hasGlobalScope } from '@n8n/permissions';
 
@@ -22,8 +28,25 @@ export class ApplyDependencyCheckService {
 		private readonly sharedWorkflowRepository: SharedWorkflowRepository,
 		private readonly projectService: ProjectService,
 		private readonly credentialsService: CredentialsService,
+		private readonly credentialsRepository: CredentialsRepository,
+		private readonly credentialsFinder: CredentialsFinderService,
 		private readonly globalConfig: GlobalConfig,
 	) {}
+
+	/**
+	 * The names on this instance of the credentials that the user can read. The list names any
+	 * other credential by its id: the import does not tell a user about a credential that they
+	 * cannot read.
+	 */
+	private async readableCredentialNames(user: User, credentialIds: string[]) {
+		if (credentialIds.length === 0) return [];
+		const readable = await this.credentialsFinder.findCredentialIdsWithScopeForUser(
+			credentialIds,
+			user,
+			['credential:read'],
+		);
+		return await this.credentialsRepository.findNamesByIds([...readable]);
+	}
 
 	async facts({
 		plan,
@@ -64,17 +87,20 @@ export class ApplyDependencyCheckService {
 			...inventory.workflows.filter(({ id }) => referencedIds.has(id)),
 			...instanceWorkflows.values(),
 		];
-		const [credentialProjectIds, readableProjectIds, unusableCredentials] = await Promise.all([
-			this.credentialProjectIds(user, missingCredentialProjectIds(plan, inventory)),
-			this.readableProjectIds(user, projectIdsOf(holders)),
-			// Apply continues only without a credential that this instance does not hold, so the
-			// lookup does not depend on what the user can read.
-			this.credentialsService.findUsageScopes(notFoundCredentialIds(plan)),
-		]);
+		const [credentialProjectIds, readableProjectIds, unusableCredentials, credentialNames] =
+			await Promise.all([
+				this.credentialProjectIds(user, missingCredentialProjectIds(plan, inventory)),
+				this.readableProjectIds(user, projectIdsOf(holders)),
+				// Apply continues only without a credential that this instance does not hold, so the
+				// lookup does not depend on what the user can read.
+				this.credentialsService.findUsageScopes(notFoundCredentialIds(plan)),
+				this.readableCredentialNames(user, unresolvedCredentialIds(plan)),
+			]);
 
 		return {
 			credentialProjectIds,
 			unusableCredentials,
+			credentialNames: new Map(credentialNames.map(({ id, name }) => [id, name])),
 			appliedWorkflowIds,
 			removedWorkflowIds,
 			selectableWorkflowIds: new Set(
@@ -152,12 +178,21 @@ function missingCredentialProjectIds(
 	plan: PackageImportPlan,
 	inventory: PackageDirectoryInventory,
 ): string[] {
-	const unresolvedIds = new Set(
-		plan.issues.flatMap((issue) => (issue.type === 'credential-unresolved' ? issue.sourceId : [])),
-	);
+	const unresolvedIds = new Set(unresolvedCredentialIds(plan));
 	return projectIdsOf(
 		inventory.credentials.filter(({ credential }) => unresolvedIds.has(credential.id)),
 	);
+}
+
+/** The credentials that the plan did not resolve, for any reason. */
+function unresolvedCredentialIds(plan: PackageImportPlan): string[] {
+	return [
+		...new Set(
+			plan.issues.flatMap((issue) =>
+				issue.type === 'credential-unresolved' ? issue.sourceId : [],
+			),
+		),
+	];
 }
 
 /** The credentials that the import looked for by their id, and did not find for the project. */

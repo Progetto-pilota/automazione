@@ -90,6 +90,7 @@ function check(
 		facts: {
 			credentialProjectIds: new Set(),
 			unusableCredentials: new Map(),
+			credentialNames: new Map(),
 			appliedWorkflowIds,
 			removedWorkflowIds: new Set(),
 			selectableWorkflowIds: new Set(),
