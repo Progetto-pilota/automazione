@@ -14,7 +14,7 @@ import {
 	isCanvasGroupNode,
 	type CanvasNodeOrGroup,
 } from '@/features/workflows/canvas/canvas.types';
-import { type ContextMenuAction } from '@/features/shared/contextMenu/composables/useContextMenuItems';
+import { type CanvasMenuAction } from '@/features/workflows/canvas/composables/useCanvasMenuItems';
 import type { INodeUi, ResizeData } from '@/Interface';
 import { N8nResizeWrapper } from '@n8n/design-system';
 import FocusSidebarTabs from '@/features/setupPanel/components/FocusSidebarTabs.vue';
@@ -33,7 +33,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-	contextMenuAction: [action: ContextMenuAction, nodeIds: string[]];
+	canvasMenuAction: [action: CanvasMenuAction, nodeIds: string[]];
 }>();
 
 const wrapperRef = useTemplateRef('wrapper');
@@ -155,8 +155,8 @@ function onResize(event: ResizeData) {
 
 const onResizeThrottle = useThrottleFn(onResize, 10);
 
-function onContextMenuAction(action: ContextMenuAction, nodeIds: string[]) {
-	emit('contextMenuAction', action, nodeIds);
+function onCanvasMenuAction(action: CanvasMenuAction, nodeIds: string[]) {
+	emit('canvasMenuAction', action, nodeIds);
 }
 
 onMounted(() => {
@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
 					v-else
 					:is-canvas-read-only="isCanvasReadOnly"
 					:selected-nodes="selectedNodes"
-					@context-menu-action="onContextMenuAction"
+					@canvas-menu-action="onCanvasMenuAction"
 				/>
 			</div>
 		</N8nResizeWrapper>
