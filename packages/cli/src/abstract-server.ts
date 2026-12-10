@@ -16,6 +16,7 @@ import config from '@/config';
 import { N8N_VERSION, TEMPLATES_DIR } from '@/constants';
 import { ServiceUnavailableError } from '@n8n/errors';
 import { ExternalHooks } from '@/external-hooks';
+import { setupSentryExpressErrorHandler } from '@/error-reporting/express-error-handler';
 import { bodyParser, corsMiddleware, rawBodyReader } from '@/middlewares';
 import { sendErrorResponse } from '@/response-helper';
 import { DatabaseIndependentRoutes } from '@/services/database-independent-routes.service';
@@ -153,11 +154,7 @@ export abstract class AbstractServer {
 	}
 
 	private async setupErrorHandlers() {
-		const { app } = this;
-
-		const { setupExpressErrorHandler } = await import('@sentry/node');
-		// oxlint-disable-next-line typescript/no-deprecated
-		setupExpressErrorHandler(app);
+		await setupSentryExpressErrorHandler(this.app);
 	}
 
 	private setupCommonMiddlewares() {
@@ -312,7 +309,6 @@ export abstract class AbstractServer {
 			});
 		}
 		if (!inTest) {
-			await this.setupErrorHandlers();
 			this.setupPushServer();
 		}
 
@@ -409,6 +405,8 @@ export abstract class AbstractServer {
 		await this.configure();
 
 		if (!inTest) {
+			await this.setupErrorHandlers();
+
 			this.logger.info(`Version: ${N8N_VERSION}`);
 
 			const { defaultLocale } = this.globalConfig;
