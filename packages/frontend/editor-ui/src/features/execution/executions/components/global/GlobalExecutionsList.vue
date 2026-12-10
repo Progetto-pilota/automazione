@@ -22,7 +22,8 @@ import type { PermissionsRecord } from '@n8n/permissions';
 import { getResourcePermissions } from '@n8n/permissions';
 import { useIntersectionObserver } from '@vueuse/core';
 import type { ExecutionSummary } from 'n8n-workflow';
-import { computed, ref, useTemplateRef, watch, type ComponentPublicInstance } from 'vue';
+import { computed, provide, ref, useTemplateRef, watch, type ComponentPublicInstance } from 'vue';
+import { ResourceListToolbarTargetKey } from '@/app/components/layouts/resourceListToolbar';
 import { useExecutionsStore } from '../../executions.store';
 import type { ExecutionFilterType, ExecutionSummaryWithScopes } from '../../executions.types';
 import { executionRetryMessage } from '../../executions.utils';
@@ -68,6 +69,12 @@ const settingsStore = useSettingsStore();
 const pageRedirectionHelper = usePageRedirectionHelper();
 const assistantReady = useInstanceAiReady();
 const { startThread, showOpenFailed } = useInstanceAiHandoff();
+
+// The page header in the default slot gives a place in its row for the list controls.
+const toolbarTarget = ref<HTMLElement | null>(null);
+provide(ResourceListToolbarTargetKey, (element) => {
+	toolbarTarget.value = element;
+});
 
 const autoRefresh = computed({
 	get: () => executionsStore.autoRefresh,
@@ -419,34 +426,40 @@ const goToUpgrade = () => {
 <template>
 	<div :class="$style.execListWrapper">
 		<slot />
-		<div :class="$style.execListHeaderControls">
-			<ConcurrentExecutionsHeader
-				v-if="showConcurrencyHeader"
-				:running-executions-count="concurrentTotal"
-				:concurrency-cap="settingsStore.concurrency"
-				:is-cloud-deployment="settingsStore.isCloudDeployment"
-				:executions="props.executions"
-				:is-initial-load="!executionsStore.initialLoadComplete"
-				@go-to-upgrade="goToUpgrade"
-			/>
-			<N8nSwitch
-				v-else
-				v-model="autoRefresh"
-				data-test-id="execution-auto-refresh-switch"
-				:label="i18n.baseText('executionsList.autoRefresh')"
-				@update:model-value="onAutoRefreshToggle"
-			/>
-			<div :class="$style.execHeaderRight">
-				<ExecutionStopAllText :executions="props.executions" />
-				<ExecutionsSelfHealingButton />
-				<ExecutionsFilter
-					:initial-filters="props.filters"
-					:workflows="workflows"
-					class="execFilter"
-					@filter-changed="onFilterChanged"
+		<!-- The page header hosts these controls in its row, like the list pages. -->
+		<Teleport :to="toolbarTarget" :disabled="!toolbarTarget">
+			<div
+				:class="[$style.execListHeaderControls, { [$style.inPageHeader]: toolbarTarget }]"
+				data-test-id="execution-list-controls"
+			>
+				<ConcurrentExecutionsHeader
+					v-if="showConcurrencyHeader"
+					:running-executions-count="concurrentTotal"
+					:concurrency-cap="settingsStore.concurrency"
+					:is-cloud-deployment="settingsStore.isCloudDeployment"
+					:executions="props.executions"
+					:is-initial-load="!executionsStore.initialLoadComplete"
+					@go-to-upgrade="goToUpgrade"
 				/>
+				<N8nSwitch
+					v-else
+					v-model="autoRefresh"
+					data-test-id="execution-auto-refresh-switch"
+					:label="i18n.baseText('executionsList.autoRefresh')"
+					@update:model-value="onAutoRefreshToggle"
+				/>
+				<div :class="$style.execHeaderRight">
+					<ExecutionStopAllText :executions="props.executions" />
+					<ExecutionsSelfHealingButton />
+					<ExecutionsFilter
+						:initial-filters="props.filters"
+						:workflows="workflows"
+						class="execFilter"
+						@filter-changed="onFilterChanged"
+					/>
+				</div>
 			</div>
-		</div>
+		</Teleport>
 		<div :class="$style.execList">
 			<div :class="$style.execTable">
 				<N8nTableBase>
@@ -509,7 +522,9 @@ const goToUpgrade = () => {
 						</template>
 						<tr>
 							<td colspan="9" style="text-align: center">
-								<template v-if="!executions.length">
+								<!-- The placeholder rows stand for the list while it loads, so say nothing yet. -->
+								<template v-if="isInitialLoad && executionsStore.loading && !executions.length" />
+								<template v-else-if="!executions.length">
 									<span data-test-id="execution-list-empty">
 										{{ i18n.baseText('executionsList.empty') }}
 									</span>
@@ -599,5 +614,15 @@ const goToUpgrade = () => {
 	align-items: center;
 	margin-left: auto;
 	gap: var(--spacing--sm);
+}
+
+// In the page header, the controls use the gap of the other header controls.
+.inPageHeader {
+	gap: var(--resource-list-toolbar--gap, var(--spacing--2xs));
+	margin-bottom: 0;
+
+	.execHeaderRight {
+		gap: var(--resource-list-toolbar--gap, var(--spacing--2xs));
+	}
 }
 </style>
