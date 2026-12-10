@@ -44,6 +44,7 @@ import {
 	refreshLiveStatusAndAnnounceWait,
 	stepEventFields,
 } from './step-events';
+import type { StepJournalStore } from './step-journal-store';
 import type { StepRecord, StepStore } from './step-store';
 import { createStoreLoopReader } from './store-loop-reader';
 import { validateStepContext } from './validate-step-context';
@@ -94,6 +95,7 @@ export class StepReadyHandler {
 	constructor(
 		private readonly executionStore: ExecutionStore,
 		private readonly stepStore: StepStore,
+		private readonly stepJournalStore: StepJournalStore,
 		private readonly orchestrationQueue: WorkQueuePublisher<OrchestrationMessage>,
 		private readonly dependencies: ExternalDependencies,
 		private readonly lifecycleEventPublisherFactory: LifecycleEventPublisherFactory,
@@ -419,6 +421,8 @@ export class StepReadyHandler {
 				responseExpectation: execution.responseExpectation,
 			},
 			respond: createResponseEmitter(this.responseSender, execution),
+			appendToJournal: async (payloads) =>
+				await this.stepJournalStore.appendEntries(execution.id, step.id, step.attempt, payloads),
 		});
 
 		if (result.wait) validateWaitDeclaration(step.id, result.wait);
