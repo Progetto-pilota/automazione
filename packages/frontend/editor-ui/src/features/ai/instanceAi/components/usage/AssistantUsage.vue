@@ -24,6 +24,7 @@ import {
 	type AssistantUsageFilter,
 } from '@/features/ai/instanceAi/assistantUsage.api';
 import AssistantUsageCharts from './AssistantUsageCharts.vue';
+import AssistantUsageProjectsTable from './AssistantUsageProjectsTable.vue';
 import AssistantUsageUsersTable from './AssistantUsageUsersTable.vue';
 import { formatNumber, totalTokens } from './usageFormat';
 
@@ -143,15 +144,17 @@ onMounted(loadUsage);
 				size="small"
 				:class="$style.projectFilter"
 			/>
-			<N8nSelect2
-				:model-value="periodDays"
-				:items="periodItems"
-				size="small"
-				:aria-label="i18n.baseText('instanceAi.usage.period.label')"
-				:class="$style.period"
-				data-test-id="assistant-usage-period"
-				@update:model-value="onPeriodChange"
-			/>
+			<!-- The select puts its class on the trigger, and its outer element is full width. -->
+			<div :class="$style.period">
+				<N8nSelect2
+					:model-value="periodDays"
+					:items="periodItems"
+					size="small"
+					:aria-label="i18n.baseText('instanceAi.usage.period.label')"
+					data-test-id="assistant-usage-period"
+					@update:model-value="onPeriodChange"
+				/>
+			</div>
 		</div>
 
 		<div v-if="isLoading && !usage">
@@ -196,7 +199,15 @@ onMounted(loadUsage);
 			<template v-else>
 				<AssistantUsageCharts :days="usage.byDay" :refreshing="isLoading" />
 
-				<section :class="$style.users">
+				<!-- With one project selected, the table would have that project only. -->
+				<section v-if="!filter.projectId" :class="$style.table">
+					<N8nText step="md" :bold="true">
+						{{ i18n.baseText('instanceAi.usage.projects.title') }}
+					</N8nText>
+					<AssistantUsageProjectsTable :filter="filter" />
+				</section>
+
+				<section :class="$style.table">
 					<N8nText step="md" :bold="true">
 						{{ i18n.baseText('instanceAi.usage.users.title') }}
 					</N8nText>
@@ -221,8 +232,13 @@ onMounted(loadUsage);
 	gap: var(--spacing--xs);
 }
 
+// The same width as the project picker on the Workflows tab of Insights: 200px, and 26px after the text.
 .projectFilter {
-	min-width: var(--spacing--5xl);
+	min-width: calc(var(--spacing--4xl) + var(--spacing--3xl) + var(--spacing--2xs));
+
+	:global(.el-input--suffix .el-input__inner) {
+		padding-right: calc(var(--spacing--lg) + var(--spacing--5xs));
+	}
 }
 
 .period {
@@ -247,7 +263,7 @@ onMounted(loadUsage);
 	font-variant-numeric: tabular-nums;
 }
 
-.users {
+.table {
 	display: flex;
 	flex-direction: column;
 	gap: var(--spacing--sm);

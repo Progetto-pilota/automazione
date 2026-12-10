@@ -898,6 +898,8 @@ export type {
 	AssistantUsageResponse,
 	AssistantUsageUser,
 	AssistantUsageUsersResponse,
+	AssistantUsageProject,
+	AssistantUsageProjectsResponse,
 } from './schemas/assistant-usage.schema';
 
 export {
