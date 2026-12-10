@@ -1,4 +1,8 @@
-import { DeleteExecutionsDto, ExecutionRedactionQueryDtoSchema } from '@n8n/api-types';
+import {
+	DeleteExecutionsDto,
+	ExecutionRedactionQueryDtoSchema,
+	type ExecutionStatusResponse,
+} from '@n8n/api-types';
 import type { AuthenticatedRequest, User, ExecutionSummaries } from '@n8n/db';
 import { Body, Get, Patch, Post, RestController } from '@n8n/decorators';
 import type { Scope } from '@n8n/permissions';
@@ -9,6 +13,7 @@ import { License } from '@/license';
 import { isPositiveInteger } from '@/utils';
 import { WorkflowSharingService } from '@n8n/backend-services';
 
+import { EngineV2ExecutionReader } from './engine-v2-execution-reader.service';
 import { isExecutionIdV2 } from './execution-id';
 import { ExecutionListService } from './execution-list.service';
 import { ExecutionService } from './execution.service';
@@ -25,6 +30,7 @@ export class ExecutionsController {
 		private readonly workflowSharingService: WorkflowSharingService,
 		private readonly license: License,
 		private readonly executionListService: ExecutionListService,
+		private readonly engineV2ExecutionReader: EngineV2ExecutionReader,
 	) {}
 
 	private async getAccessibleWorkflowIds(user: User, scopes: Scope[]) {
@@ -81,6 +87,26 @@ export class ExecutionsController {
 		return this.license.isSharingEnabled()
 			? await this.enterpriseExecutionService.findOne(req, workflowIds)
 			: await this.executionService.findOne(req, workflowIds);
+	}
+
+	/**
+	 * Where an engine v2 execution and its nodes stand. A light read for the
+	 * editor: it returns no workflow and no data of a node.
+	 */
+	@Get('/:id/status')
+	async getStatus(req: ExecutionRequest.GetOne): Promise<ExecutionStatusResponse> {
+		const executionId = req.params.id;
+		// Engine v1 reports the progress of a run through the push connection only.
+		if (!isExecutionIdV2(executionId)) throw new NotFoundError('Execution not found');
+
+		const workflowIds = await this.getAccessibleWorkflowIds(req.user, ['execution:read']);
+
+		if (workflowIds.length === 0) throw new NotFoundError('Execution not found');
+
+		const status = await this.engineV2ExecutionReader.findStatus(executionId, workflowIds);
+		if (!status) throw new NotFoundError('Execution not found');
+
+		return status;
 	}
 
 	@Post('/:id/stop')

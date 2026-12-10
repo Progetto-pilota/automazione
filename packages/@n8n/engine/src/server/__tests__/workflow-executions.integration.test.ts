@@ -979,6 +979,95 @@ describe('GET /api/workflow-executions/:id (integration)', () => {
 	});
 });
 
+describe('GET /api/workflow-executions/:id/status (integration)', () => {
+	async function createExecution(): Promise<string> {
+		const response = await request(url)
+			.post('/api/workflow-executions')
+			.set(authHeader())
+			.send(startBody({ callerContext: { hostMode: 'manual' }, mode: 'manual' }));
+		return (response.body as { executionId: string }).executionId;
+	}
+
+	async function createStep(step: Partial<WorkflowStepExecution>): Promise<string> {
+		const stepRepo = dataSource.getRepository(WorkflowStepExecution);
+		const { id } = await stepRepo.save(stepRepo.create({ iteration: 0, ...step }));
+		return id;
+	}
+
+	const getStatus = (executionId: string) =>
+		request(url).get(`/api/workflow-executions/${executionId}/status`).set(authHeader());
+
+	it('reports where each step stands, without the graph, the workflow or a step payload', async () => {
+		const executionId = await createExecution();
+		const completed = await createStep({
+			executionId,
+			nodeId: 'a',
+			status: 'completed',
+			outputs: [[{ json: { secret: 'value' } }]],
+		});
+		const running = await createStep({ executionId, nodeId: 'b', status: 'running' });
+		const subExecutionId = await startSubExecution({
+			executionId,
+			stepId: running,
+			awaited: true,
+		});
+
+		const response = await getStatus(executionId);
+
+		expect(response.status).toBe(200);
+		const body = response.body as { createdAt: string; steps: Array<Record<string, unknown>> };
+		expect(body).toEqual({
+			id: executionId,
+			workflowId: 'wf-1',
+			status: 'queued',
+			createdAt: expect.any(String),
+			finishedAt: null,
+			steps: [
+				{
+					id: completed,
+					nodeId: 'a',
+					iteration: 0,
+					status: 'completed',
+					createdAt: expect.any(String),
+					updatedAt: expect.any(String),
+				},
+				{
+					id: running,
+					nodeId: 'b',
+					iteration: 0,
+					status: 'running',
+					createdAt: expect.any(String),
+					updatedAt: expect.any(String),
+				},
+			],
+			subExecutions: [{ executionId: subExecutionId, workflowId: 'wf-sub', stepId: running }],
+		});
+		expect(new Date(body.createdAt).toISOString()).toBe(body.createdAt);
+	});
+
+	it('does not report the error of a failed step', async () => {
+		const executionId = await createExecution();
+		await createStep({
+			executionId,
+			nodeId: 'failing',
+			status: 'failed',
+			error: { name: 'NodeOperationError', message: 'It broke' },
+		});
+
+		const response = await getStatus(executionId);
+
+		expect(response.status).toBe(200);
+		expect(JSON.stringify(response.body)).not.toContain('It broke');
+	});
+
+	it('returns 404 not_found for an unknown execution id', async () => {
+		const response = await getStatus('00000000-0000-0000-0000-000000000000');
+
+		expect(response.status).toBe(404);
+		expect(response.body).toEqual({ error: 'not_found' });
+	});
+});
+
 describe('POST /api/workflow-executions/:id/cancel (integration)', () => {
 	const cancel = (id: string) =>
 		request(url).post(`/api/workflow-executions/${id}/cancel`).set(authHeader());

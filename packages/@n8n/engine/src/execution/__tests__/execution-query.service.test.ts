@@ -6,6 +6,7 @@ import type {
 	ExecutionViewStore,
 	ExecutionListItemView,
 	ExecutionView,
+	ExecutionStatusView,
 	ExecutionWithStepsView,
 	StepView,
 } from '../execution-view-store';
@@ -18,6 +19,7 @@ function makeViewStore(overrides: Partial<ExecutionViewStore> = {}): ExecutionVi
 		loadExecutionView: vi.fn(),
 		loadExecutionWithStepsView: vi.fn(),
 		loadLatestExecutionWithStepsView: vi.fn(),
+		loadExecutionStatusView: vi.fn(),
 		...overrides,
 	};
 }
@@ -122,5 +124,17 @@ describe('ExecutionQueryService', () => {
 		await expect(service.getExecutionWithSteps('exec-1')).rejects.toBeInstanceOf(
 			ExecutionNotFoundError,
 		);
+	});
+
+	it('getExecutionStatus loads and returns the status view', async () => {
+		const status = { id: 'exec-1', steps: [], subExecutions: [] } as unknown as ExecutionStatusView;
+		const viewStore = makeViewStore({
+			loadExecutionStatusView: vi.fn().mockResolvedValue(status),
+		});
+
+		await expect(new ExecutionQueryService(viewStore).getExecutionStatus('exec-1')).resolves.toBe(
+			status,
+		);
+		expect(viewStore.loadExecutionStatusView).toHaveBeenCalledWith('exec-1');
 	});
 });

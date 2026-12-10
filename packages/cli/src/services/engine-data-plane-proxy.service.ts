@@ -2,6 +2,7 @@ import { Service } from '@n8n/di';
 import type {
 	ExecutionSnapshot,
 	ExecutionStatus,
+	ExecutionStatusSnapshot,
 	FindLatestExecutionRequest,
 	ResolveStepRequest,
 	ResolveStepResponse,
@@ -84,6 +85,13 @@ export interface EngineDataPlaneProvider {
 		options?: { includeSteps?: boolean },
 	): Promise<ExecutionSnapshot | undefined>;
 
+	/**
+	 * Where the execution and its steps stand, without the graph, the workflow
+	 * or what the steps produced. `undefined` when the data plane holds no
+	 * execution under that id.
+	 */
+	getExecutionStatus(id: ExecutionIdV2): Promise<ExecutionStatusSnapshot | undefined>;
+
 	/** `undefined` when the data plane holds no execution under that id. */
 	cancelExecution(id: ExecutionIdV2): Promise<CancelExecutionOutcome | undefined>;
 
@@ -155,6 +163,13 @@ export class EngineDataPlaneProxyService implements EngineDataPlaneProvider {
 		if (!this.provider) return undefined;
 
 		return await this.provider.getExecution(id, options);
+	}
+
+	/** As `getExecution`: no provider, no v2 execution to report on. */
+	async getExecutionStatus(id: ExecutionIdV2): Promise<ExecutionStatusSnapshot | undefined> {
+		if (!this.provider) return undefined;
+
+		return await this.provider.getExecutionStatus(id);
 	}
 
 	/** As `getExecution`: no provider, no v2 execution to cancel. */

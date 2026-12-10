@@ -4,6 +4,7 @@ import type {
 	ExecutionWithStepsView,
 	ExecutionListFilter,
 	ExecutionListQuery,
+	ExecutionStatusView,
 } from './execution-view-store';
 
 /**
@@ -58,5 +59,15 @@ export class ExecutionQueryService {
 		filter: ExecutionListFilter,
 	): Promise<ExecutionWithStepsView | undefined> {
 		return await this.viewStore.loadLatestExecutionWithStepsView(filter);
+	}
+
+	/**
+	 * The status of the execution and of every step of it, without what the
+	 * steps produced.
+	 *
+	 * @throws {ExecutionNotFoundError} if absent.
+	 */
+	async getExecutionStatus(id: string): Promise<ExecutionStatusView> {
+		return await this.viewStore.loadExecutionStatusView(id);
 	}
 }
