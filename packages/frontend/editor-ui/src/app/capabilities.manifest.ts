@@ -38,6 +38,7 @@ import { mcpDiscoverySettings } from '@/experiments/surfaceMcpToClaudeTrialUsers
 // EOF Experiment cleanup
 import { mcpPreferencesEntryPoints } from '@/experiments/mcpPreferencesEntryPoints/mcpPreferencesEntryPoints';
 import { customMcpServersFlagEnabled } from '@/experiments/customMcpServers/customMcpServersEnabled';
+import { isDataWorkerEnabled } from '@/app/workers/isDataWorkerEnabled';
 
 /**
  * Shell actions that a module calls but cannot import — the counterpart to
@@ -174,6 +175,8 @@ const environmentsSettings = {
 	useVersionSwitch: useEnvironmentsVersionSwitch,
 };
 
+const dataWorker = { isEnabled: isDataWorkerEnabled };
+
 const tagNames = {
 	load: async () => {
 		await useTagsStore().fetchAll();
@@ -240,6 +243,7 @@ export const registerShellCapabilities = () => {
 	capabilityRegistry.provide(capabilities.environmentsSettings, environmentsSettings);
 	capabilityRegistry.provide(capabilities.tagNames, tagNames);
 	capabilityRegistry.provide(capabilities.typeDescriptions, typeDescriptions);
+	capabilityRegistry.provide(capabilities.dataWorker, dataWorker);
 	capabilityRegistry.provide(capabilities.createAppAssistantHandoff, useAppAssistantHandoff);
 	capabilityRegistry.provide(
 		capabilities.createMcpServerAssistantHandoff,
