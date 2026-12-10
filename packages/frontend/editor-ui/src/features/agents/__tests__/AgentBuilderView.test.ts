@@ -8514,7 +8514,7 @@ describe('AgentBuilderView — safe testing Hold & Replay (V1)', () => {
 		const sendPrompt = vi.fn();
 		const wrapper = await renderView({
 			seedStores: () => {
-				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: true } };
+				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: 'test' } };
 			},
 			stubs: {
 				AgentTestDock: {
@@ -8571,7 +8571,7 @@ describe('AgentBuilderView — safe testing Hold & Replay (V1)', () => {
 
 		const wrapper = await renderView({
 			seedStores: () => {
-				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: true } };
+				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: 'test' } };
 			},
 			stubs: {
 				AgentTestDock: {
@@ -8640,7 +8640,7 @@ describe('AgentBuilderView — safe testing Hold & Replay (V1)', () => {
 
 		const wrapper = await renderView({
 			seedStores: () => {
-				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: true } };
+				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: 'test' } };
 			},
 			stubs: {
 				AgentTestDock: {
@@ -8689,7 +8689,7 @@ describe('AgentBuilderView — safe testing Hold & Replay (V1)', () => {
 
 		const wrapper = await renderView({
 			seedStores: () => {
-				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: true } };
+				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: 'test' } };
 			},
 			stubs: {
 				AgentTestDock: {
@@ -8739,7 +8739,7 @@ describe('AgentBuilderView — safe testing Hold & Replay (V1)', () => {
 
 		const wrapper = await renderView({
 			seedStores: () => {
-				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: true } };
+				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: 'test' } };
 			},
 			stubs: {
 				AgentTestDock: {
@@ -8772,7 +8772,7 @@ describe('AgentBuilderView — safe testing Hold & Replay (V1)', () => {
 		const sendMessageFromOutside = vi.fn();
 		const wrapper = await renderView({
 			seedStores: () => {
-				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: true } };
+				usePostHog().overrides = { [AGENT_SAFE_TESTING_FLAG]: { value: 'test' } };
 			},
 			stubs: {
 				AgentChatPanel: {
