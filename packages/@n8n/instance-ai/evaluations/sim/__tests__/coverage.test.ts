@@ -181,6 +181,47 @@ describe('classifyNode', () => {
 		});
 	});
 
+	it('gives a host with no vendor service to the generic service, when the simulation has it', () => {
+		const generic = service('http', []);
+		const withGeneric = buildCatalog([service('slack', ['slack.com'], ['slackApi']), generic]);
+		const http = (url: string) => ({
+			name: 'HTTP',
+			type: 'n8n-nodes-base.httpRequest',
+			parameters: { url },
+		});
+		// The run simulates the node only when it has a route for the host.
+		expect(classifyNode(http('https://api.example.com/x'), nodeTypes, withGeneric)).toEqual({
+			kind: 'service',
+			service: generic,
+			withDataOnly: true,
+			host: 'api.example.com',
+		});
+		expect(
+			classifyNode(http('https://slack.com/api/chat.postMessage'), nodeTypes, withGeneric),
+		).toMatchObject({ kind: 'service', service: { slug: 'slack' } });
+	});
+
+	it('leaves a research task with result fields of the workflow to the LLM mock', () => {
+		const parallel = service('parallel', ['api.parallel.ai']);
+		const task = (body: string) => ({
+			name: 'Research',
+			type: 'n8n-nodes-base.httpRequest',
+			parameters: { url: 'https://api.parallel.ai/v1/tasks/runs', jsonBody: body },
+		});
+		const withParallel = buildCatalog([parallel]);
+		expect(
+			classifyNode(task('{"task_spec":{"output_schema":{}}}'), nodeTypes, withParallel),
+		).toEqual({
+			kind: 'mocked',
+			reason: 'the workflow defines the result fields of the research task',
+			service: parallel,
+		});
+		expect(classifyNode(task('{"input":"Acme"}'), nodeTypes, withParallel)).toEqual({
+			kind: 'service',
+			service: parallel,
+		});
+	});
+
 	describe('an HTTP Request with a generic credential on a simulated host', () => {
 		const http = (url: string, genericAuthType = 'httpHeaderAuth') => ({
 			name: 'HTTP',
