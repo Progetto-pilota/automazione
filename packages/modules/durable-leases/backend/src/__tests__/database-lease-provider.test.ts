@@ -40,6 +40,7 @@ describe('DatabaseLeaseProvider', () => {
 	let sessions: ReturnType<typeof mock<LeaseSessionRepository>>;
 	let leases: ReturnType<typeof mock<LeaseRepository>>;
 	let txRunner: ReturnType<typeof mock<TransactionRunner>>;
+	let metrics: ReturnType<typeof mock<LeaseMetrics>>;
 	let provider: DatabaseLeaseProvider;
 
 	const insertedSessions = () =>
@@ -58,6 +59,7 @@ describe('DatabaseLeaseProvider', () => {
 		leases.hasClaimableWithoutLocking.mockResolvedValue(false);
 		leases.fetchHeldKeysAndTokens.mockResolvedValue([]);
 		txRunner = mock<TransactionRunner>();
+		metrics = mock<LeaseMetrics>({ recording: false });
 		provider = new DatabaseLeaseProvider({
 			config,
 			kinds,
@@ -68,7 +70,7 @@ describe('DatabaseLeaseProvider', () => {
 			bootId: 'boot-1',
 			clock,
 			logger: mock<Logger>(),
-			metrics: mock<LeaseMetrics>({ recording: false }),
+			metrics,
 		});
 	});
 
@@ -274,6 +276,16 @@ describe('DatabaseLeaseProvider', () => {
 			expect.objectContaining({ leaseKind: 'test-kind', claimingSessionId: inserted.id }),
 			{},
 		);
+	});
+
+	it('reports a lost session of the kind through the lease metrics', async () => {
+		vi.spyOn(Math, 'random').mockReturnValue(0.5);
+		sessions.renewLive.mockResolvedValue(false);
+
+		await provider.registerHolder('test-kind', options, hold);
+		await vi.advanceTimersByTimeAsync(5 * 1000 * 1.1);
+
+		expect(metrics.recordSessionLost).toHaveBeenCalledWith('test-kind');
 	});
 
 	it('stops the claimer and keeps no claimer for a kind whose first session fails to insert', async () => {
